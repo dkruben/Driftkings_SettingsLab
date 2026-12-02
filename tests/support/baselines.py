@@ -131,10 +131,11 @@ PHASE431_TARGETS = {
 }
 
 
-# Reviewed NA #1010 update (0.1.8-beta.6, owner-authorized): the NA target is renamed from na999 to na1010;
-# the other targets are unchanged. PHASE431_TARGETS above remains the historical Phase 4.3.1 record.
-CURRENT_TARGETS = {"na1010": {"realm": "NA", "build": "1010"},
-                   "eu1007": {"realm": "EU", "build": "1007"},
+# Reviewed production target table for 2.4.2.1; CT remains on the historical version.
+CURRENT_TARGETS = {"na1012": {"realm": "NA", "build": "1012"},
+                   "eu1011": {"realm": "EU", "build": "1011"},
+                   "asia1014": {"realm": "ASIA", "build": "1014"},
+                   "cn1013": {"realm": "CN", "build": "1013"},
                    "ct995": {"realm": "CT", "build": "995"},
                    "ct996": {"realm": "CT", "build": "996"}}
 
@@ -143,6 +144,9 @@ def phase2_prior_build_config(current):
     assert current['game'].pop('development_realms') == ['CT']
     assert current['game']['supported_realms'] == ['NA', 'EU', 'ASIA', 'CN']
     current['game']['supported_realms'] = ['CT']
+    assert current['game']['version'] == '2.4.2.1'
+    assert current['reference'].pop('ct_game_version') == '2.4.2.0'
+    current['game']['version'] = '2.4.2.0'
     current['reference'].pop('production_clients')
     current['reference'].pop('production_profiles')
     # Phase 4.3.1 adds exactly this reviewed target table and legacy CT label binding; any other change still fails.

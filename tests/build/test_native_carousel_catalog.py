@@ -47,6 +47,13 @@ class NativeCarouselCatalogTests(unittest.TestCase):
                  'mod/res/gui/gameface/mods/driftkings/vehicle_carousel/carousel.css',
                  'mod/res/gui/gameface/mods/driftkings/vehicle_carousel/model.html', 'build_data/build_config.json']
         for path in paths:
+            if path == 'mod/res/scripts/client/driftkings/lobby/vehicle_carousel.py':
+                fixture = json.loads((ROOT / 'tests/fixtures/native_baselines.json').read_text(encoding='utf-8'))
+                revision = fixture['approved_revisions'][path]
+                self.assertEqual(revision['baselines'], ['native_crew'])
+                self.assertEqual(revision['historical_sha256'], BASE['files'][path])
+                self.assertEqual(text_hash((ROOT / path).read_bytes()), revision['approved_sha256'])
+                continue
             if path == 'build_data/build_config.json':
                 current = json.loads((ROOT / path).read_text())
                 self.assertEqual(current['generators'].pop('battleinfo_native')['kind'], 'native_battleinfo_patch')

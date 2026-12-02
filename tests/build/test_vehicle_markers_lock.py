@@ -79,6 +79,16 @@ class MarkerLockTests(unittest.TestCase):
 
 
 class NativeContractTests(unittest.TestCase):
+    def test_cleanup_precedes_native_on_dispose_when_before_dispose_is_absent(self):
+        native = marker().replace('"onBeforeDispose"', '"onDispose"')
+        verify_marker_contract(native)
+        patched = patch_marker(native)
+        tail = patched.split('"onDispose"', 1)[1]
+        self.assertEqual(tail.count('"clear"), 1'), 1)
+        self.assertLess(tail.index('"clear"), 1'), tail.index('returnvoid'))
+        with self.assertRaises(ValueError):
+            verify_marker_contract(marker(skip=('onBeforeDispose',)) + method('onDispose', ('int',)))
+
     def test_compatible_native_classes_pass_and_patch_completely(self):
         verify_marker_contract(marker())
         verify_manager_contract(method('as_setMarkerSettings', ('Object',)) + method('as_setColorBlind', ('Boolean',)))

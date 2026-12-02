@@ -71,7 +71,7 @@ def source_client(game_root, config):
     revision = (xml.findtext('meta/client') or '').strip()
     if realm in config['game'].get('development_realms', []):
         build, revision = ct_identity(xml, config)
-        require(value == 'v.%s Common Test #%s' % (config['game']['version'], build),
+        require(value == 'v.%s Common Test #%s' % (config['reference']['ct_game_version'], build),
                 'Installed game version differs from build target')
     else:
         realm = client_realm(realm, config)
@@ -428,7 +428,7 @@ def build_plan(root=ROOT, check_generated=False, check_game=False, check_compone
                 require(input_path(root, name).is_dir(), 'Missing Flash source directory: %s' % name)
             library_manifest = input_path(root, spec['library_manifest'])
             libraries = read_json(library_manifest)
-            require(libraries['game_version'] == config['game']['version'] and
+            require(libraries['game_version'] == config['reference']['ct_game_version'] and
                     libraries['source_version'] == config['reference']['version'], 'Flash reference version mismatch')
             for library in libraries['libraries']:
                 path = input_path(library_manifest.parent, library['name'])
@@ -441,7 +441,7 @@ def build_plan(root=ROOT, check_generated=False, check_game=False, check_compone
             digests = set()
             for build, relative in sorted(spec['locks'].items()):
                 lock = read_json(input_path(root, relative))
-                require(lock['gameVersion'] == config['game']['version'], 'Vehicle marker version mismatch')
+                require(lock['gameVersion'] == config['reference']['ct_game_version'], 'Vehicle marker version mismatch')
                 # The historical lock predates build tagging and stays byte-identical: it is #995 only.
                 require(lock.get('clientBuild', '995') == build, 'Vehicle marker lock belongs to another CT build')
                 require(re.match(r'^[a-f0-9]{64}$', lock['sha256']), 'Invalid marker movie digest')
@@ -455,7 +455,7 @@ def build_plan(root=ROOT, check_generated=False, check_game=False, check_compone
                         'Gameface patch pinned to an unknown CT build')
             for build, relative in sorted((variants or {'995': spec['patch_file']}).items()):
                 patch = read_json(input_path(root, relative))
-                require(patch['schema_version'] == 1 and patch['game_version'] == config['game']['version']
+                require(patch['schema_version'] == 1 and patch['game_version'] == config['reference']['ct_game_version']
                         and patch['realm'] in config['game']['development_realms'] and patch['resource'] == spec['resource']
                         and patch['client_build'] == build,
                         'Gameface patch target mismatch for CT #' + build)
@@ -484,7 +484,7 @@ def build_plan(root=ROOT, check_generated=False, check_game=False, check_compone
             require(spec['implementation'] == 'ast_battleinfo', 'Invalid BattleInfo implementation')
             patch = read_json(input_path(root, spec['patch_file']))
             require(patch['schema_version'] == 1 and patch['runtime_normalization'] == 'lf'
-                    and patch['game_version'] == config['game']['version'] and patch['realm'] == 'CT'
+                    and patch['game_version'] == config['reference']['ct_game_version'] and patch['realm'] == 'CT'
                     and patch['client_build'] == '995' and patch['resource'] == spec['resource']
                     and spec['resource'] == 'gui/gameface/_dist/production/mono/post_battle/random/bundle.js',
                     'BattleInfo version/target mismatch')

@@ -67,6 +67,7 @@ class CompilerModeTests(unittest.TestCase):
             manifest = root / 'build_data/release.json'
             manifest.write_text(json.dumps(dict(version_source='version.py', version='0.1.7', channel='stable')))
             (root / 'build_data/build_config.json').write_text(json.dumps(dict(
+                reference=dict(ct_game_version='2.4.2.0'),
                 package=dict(release_root='build/releases', debug_root='build/debug'))))
             before = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
             plan = {'python': [], 'assets': [], 'defaults': []}

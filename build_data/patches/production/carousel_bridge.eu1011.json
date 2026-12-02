@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "game_version": "2.4.2.1",
+  "realm": "EU",
+  "client_build": "1011",
+  "resource": "gui/gameface/_dist/production/mono/hangar/main/bundle.js",
+  "source_sha256": "c0b7f2581c60d1e0e0344ed9be286b11259a6a9652340b793e86bd18cd0d7af0",
+  "output_sha256": "c0bcb6e9f9f70d76e0d36541653e600f6627ed213857b80a1c485acbbd117d0b",
+  "operations": [
+    {
+      "find": "import\"../chunks/global.js\";",
+      "replace": "import{Bi as dkObservable,Hi as dkRunInAction}from\"../chunks/lib.js\";import\"../chunks/global.js\";",
+      "count": 1
+    },
+    {
+      "find": "var[sr,nr]=va(\"HeroTankModelProvider\")",
+      "replace": "const dkCarouselRevision=dkObservable.box(0);\nwindow.addEventListener(\"dk-carousel-config\",()=>dkRunInAction(()=>dkCarouselRevision.set(dkCarouselRevision.get()+1)));\nfunction dkCarouselConfig(){dkCarouselRevision.get();return window.DKCarouselNative?window.DKCarouselNative.config():null;}\nvar[sr,nr]=va(\"HeroTankModelProvider\")",
+      "count": 1
+    },
+    {
+      "find": "function Dr(e,t,a,s){",
+      "replace": "function Dr(e,t,a,s){const dk=dkCarouselConfig();if(dk){const value=window.DKCarouselNative.compare(a,s,e);if(value!==null)return value;}",
+      "count": 1
+    },
+    {
+      "find": "p=ls.primitive(()=>{const t=[...c.getAll()]",
+      "replace": "p=ls.primitive(()=>{dkCarouselConfig();const t=[...c.getAll()]",
+      "count": 1
+    },
+    {
+      "find": "Nh=(e,t)=>({left:[...t!=Xr?[wh.rentTank]:[]],right:[wh.buyTank,...e>0?[wh.restoreTank]:[],wh.buySlot]})",
+      "replace": "Nh=(e,t)=>{const dk=dkCarouselConfig(),allow=key=>!dk||window.DKCarouselNative.actionAllowed(key);return{left:[...t!=Xr?[wh.rentTank]:[]].filter(allow),right:[wh.buyTank,...e>0?[wh.restoreTank]:[],wh.buySlot].filter(allow)}}",
+      "count": 1
+    },
+    {
+      "find": "function(e,t,a,s){return(0,Br.useMemo)(()=>{if(!t)return{activeSlotsAmount:0",
+      "replace": "function(e,t,a,s){const dk=dkCarouselConfig();return(0,Br.useMemo)(()=>{if(!t)return{activeSlotsAmount:0",
+      "count": 1
+    },
+    {
+      "find": "}},[a,e,t,s])}(l,g,p,o)",
+      "replace": "}},[a,e,t,s,dk])}(l,g,p,o)",
+      "count": 1
+    },
+    {
+      "find": "(0,si.jsx)(\"div\",{className:Ps(ny,i?.base),children:",
+      "replace": "(0,si.jsx)(\"div\",{onWheelCapture:event=>{if(dkCarouselConfig())window.DKCarouselNative.wheel(e,event)},className:Ps(ny,i?.base),children:",
+      "count": 1
+    },
+    {
+      "find": "const a=function(e){const t=Ut(Wx.default,Wx.breakpoints);return Ze(2===e?t.double:t.single)}(t)",
+      "replace": "const dk=dkCarouselConfig(),dkNativeWidth=function(e){const t=Ut(Wx.default,Wx.breakpoints);return Ze(2===e?t.double:t.single)}(t),a=dk?window.DKCarouselNative.footprint(t):dkNativeWidth",
+      "count": 1
+    },
+    {
+      "find": "function cy({api:e,carouselRows:t}){",
+      "replace": "function cy({api:e,carouselRows:t}){if(dkCarouselConfig())t=window.DKCarouselNative.rowCount(t);",
+      "count": 1
+    },
+    {
+      "find": "s&&n(2!==t?{visibleSlots:",
+      "replace": "s&&n(t<=1?{visibleSlots:",
+      "count": 1
+    },
+    {
+      "find": "b=function(e){return(0,Br.useMemo)(()=>{const t=[];for(let a=0;a<e.length;a+=2)t.push(e.slice(a,a+2));return 1===t.at(-1)?.length&&t.at(-1)?.push(Rx),t},[e])}(v)",
+      "replace": "b=function(e){return(0,Br.useMemo)(()=>{if(dkCarouselConfig())return window.DKCarouselNative.groupColumns(e,_,Rx);const t=[];for(let a=0;a<e.length;a+=2)t.push(e.slice(a,a+2));return 1===t.at(-1)?.length&&t.at(-1)?.push(Rx),t},[e,_])}(v)",
+      "count": 1
+    },
+    {
+      "find": "function(e,t,a,s,n){const r=2===s;function i(s)",
+      "replace": "function(e,t,a,s,n){const r=s>1;function i(s)",
+      "count": 1
+    },
+    {
+      "find": "totalElements:2===_?b.length:v.length",
+      "replace": "totalElements:_>1?b.length:v.length",
+      "count": 1
+    },
+    {
+      "find": "return 2===_?(0,si.jsx)(xs,",
+      "replace": "return _>1?(0,si.jsx)(xs,",
+      "count": 1
+    },
+    {
+      "find": "elementWidth:t-Ze(1),direction:\"horizontal\"",
+      "replace": "elementWidth:dkCarouselConfig()?t:t-Ze(1),direction:\"horizontal\"",
+      "count": 1
+    },
+    {
+      "find": "function Ux({slotId:e,width:t,currentVehicleId:a,double:s,className:n}){",
+      "replace": "function Ux({slotId:e,width:t,currentVehicleId:a,double:s,className:n}){if(dkCarouselConfig())t-=window.DKCarouselNative.gap(s?2:1);",
+      "count": 1
+    },
+    {
+      "find": "children:vr.map(e=>(0,si.jsx)(Hb,",
+      "replace": "children:(dkCarouselConfig()?window.DKCarouselNative.vehicleTypes(vr):vr).map(e=>(0,si.jsx)(Hb,",
+      "count": 1
+    },
+    {
+      "find": "d=a.filter(e=>(0!==r.length||\"rented\"!==e)",
+      "replace": "d=a.filter(e=>(!dkCarouselConfig()||window.DKCarouselNative.filterAllowed(e))&&(0!==r.length||\"rented\"!==e)",
+      "count": 1
+    },
+    {
+      "find": "tg=qt(function({type:e}){const t=Yr()",
+      "replace": "tg=qt(function({type:e}){const dk=dkCarouselConfig(),extra=dk?window.DKCarouselNative.counts(e):\"\";const t=Yr()",
+      "count": 1
+    },
+    {
+      "find": "children:r})})});if(e===wh.rentTank)",
+      "replace": "children:extra?(0,si.jsxs)(si.Fragment,{children:[r,(0,si.jsx)(\"span\",{style:{marginLeft:\"6px\"},children:extra})]}):r})})});if(e===wh.rentTank)",
+      "count": 1
+    },
+    {
+      "find": "params:{count:i}}),e===wh.restoreTank",
+      "replace": "params:{count:i}}),extra&&e===wh.buyTank&&(0,si.jsx)(\"span\",{style:{marginLeft:\"6px\"},children:extra}),e===wh.restoreTank",
+      "count": 1
+    },
+    {
+      "find": "tooltipShowDelay:i}){const[o,l]=(0,Br.useState)(!1),c=Qs()",
+      "replace": "tooltipShowDelay:i}){dkCarouselRevision.get();const[o,l]=(0,Br.useState)(!1),c=Qs()",
+      "count": 1
+    },
+    {
+      "find": "(0,Br.useMemo)(()=>({tankman:_??{},resId:JS.read(e=>e.mono.hangar.tooltips(\"resId\"))}),[_])",
+      "replace": "(0,Br.useMemo)(()=>({tankman:_??{},dkCrewProgression:window.__dkCrewProgression?window.__dkCrewProgression.getRow(t)||void 0:void 0,resId:JS.read(e=>e.mono.hangar.tooltips(\"resId\"))}),[_,dkCarouselRevision.get()])",
+      "count": 1
+    }
+  ],
+  "client_revision": "2672068"
+}

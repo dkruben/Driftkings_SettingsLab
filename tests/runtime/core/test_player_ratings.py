@@ -64,6 +64,26 @@ class PlayerRatingsTests(RuntimeTest):
             'driftkings.stats.vehinfo': module(calculateRatingScale=lambda metric, value: value,
                                       getVehicleInfoData=lambda value: None, scaleValuesInstance=object())})
 
+    def test_surviving_player_snapshot_recalculates_wnx_without_api_requests(self):
+        wnx = self.load('core.wnx')
+        stats = self.api['Statistics']()
+        tank = {'tank_id': 1, 'statistics': dict(battles=1, damage_dealt=1300, frags=1, spotted=1,
+                                                radio_assisted_damage=0, track_assisted_damage=0,
+                                                stun_assisted_damage=0)}
+        stats.playersInfo['42'] = {'wnx': None, 'wn8': 1234}
+        stats._wnxSnapshots['42'] = (wnx.reference_revision(), [tank], 1)
+        expected = dict(damage=1000, frags=.8, spots=.9, assist=0)
+        self.assertIsNone(stats.getPlayersInfo(42)['wnx'])
+        wnx.set_reference({'data': {'1': expected}})
+        score = stats.getPlayersInfo(42)['wnx']
+        self.assertGreater(score, 0)
+        self.assertEqual(stats.getPlayersInfo(42)['wn8'], 1234)
+        wnx.set_reference({'data': {'1': dict(expected, damage=1500)}})
+        self.assertLess(stats.getPlayersInfo(42)['wnx'], score)
+        wnx.set_reference({'data': {'2': expected}})
+        self.assertIsNone(stats.getPlayersInfo(42)['wnx'])
+        self.assertEqual(stats.statsCache, {})
+
     def test_unavailable_ratings_have_missing_marker_and_neutral_color(self):
         result = self.api['format_rating']('{{wn8}} {{c:wn8}} {{r}}', {}, {}, False)
         self.assertEqual(result, u'\u2014 #AAAAAA \u2014')

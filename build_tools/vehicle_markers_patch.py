@@ -46,10 +46,22 @@ def _require_method(text, name, parameters):
         raise ValueError('Incompatible native method signature: ' + name)
 
 
+def disposal_method(text):
+    """Keep cleanup before native teardown in either supported marker lifecycle."""
+    if re.search(r'(?m)^  trait method [^\n]*, "onBeforeDispose"\)', text):
+        return 'onBeforeDispose'
+    if re.search(r'(?m)^  trait method [^\n]*, "onDispose"\)', text):
+        _require_method(text, 'onDispose', ())
+        if _types(_trait(text, 'method', 'onDispose'), 'param'):
+            raise ValueError('Incompatible native method signature: onDispose')
+        return 'onDispose'
+    raise ValueError('Missing native marker disposal method')
+
+
 def verify_marker_contract(text):
     """Refuse a native VehicleMarker whose patched members lost the shapes the injected calls need."""
     for name in ('draw', 'updateMarkerSettings', 'updateState', 'updateCriticalLayout', 'showHitLabelAnim',
-                 'onBeforeDispose'):
+                 disposal_method(text)):
         _require_method(text, name, ())
     _require_method(text, 'setHealth', ('int',))
     _require_method(text, 'updateHealth', ('int', 'uint', 'String'))
@@ -136,7 +148,7 @@ def patch_marker(text):
     text = text[:match.start()] + block + text[match.end():]
     clear = ('      getlex              ' + HELPER + '\n      getlocal0\n'
              '      callpropvoid        QName(PackageNamespace(""), "clear"), 1\n\n')
-    return patch_method(text, 'onBeforeDispose', clear, 2, before=True)
+    return patch_method(text, disposal_method(text), clear, 2, before=True)
 
 
 def patch_manager(text):
