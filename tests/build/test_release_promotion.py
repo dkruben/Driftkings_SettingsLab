@@ -46,9 +46,22 @@ def signed(raw):
     return base64.b64encode(SIGNATURE.sign(SEED, raw)) + b'\n'
 
 
-def ci_run(commit, conclusion='success', branch='develop', number=1):
-    return dict(head_sha=commit, head_branch=branch, status='completed', conclusion=conclusion, run_number=number,
-                html_url='https://ci/%s/%d' % (branch, number), head_repository=dict(full_name=REPOSITORY))
+def ci_run(commit, conclusion='success', branch='develop', number=1, status='completed', event='push',
+           path='.github/workflows/python-package.yml'):
+    return dict(head_sha=commit, head_branch=branch, status=status, conclusion=conclusion, run_number=number,
+                event=event, path=path, html_url='https://ci/%s/%d' % (branch, number),
+                head_repository=dict(full_name=REPOSITORY))
+
+
+def paged_listing(runs, page_size=publisher.CI_PAGE_SIZE):
+    """A query double for the workflow-runs endpoint: the head_sha filter is honoured or ignored by the caller."""
+    def query(path):
+        if 'page=' not in path:
+            return dict(workflow_runs=[])  # the filtered listing may be empty (observed GitHub behaviour)
+        page = int(path.rsplit('page=', 1)[1])
+        start = (page - 1) * page_size
+        return dict(workflow_runs=runs[start:start + page_size])
+    return query
 
 
 EVIDENCE_TIP = 'e' * 40  # authorized descendant of the stable commit on main
@@ -123,6 +136,11 @@ class FakeContext(object):
     def query(self, path, missing_ok=False):
         if self.denied:
             raise ValueError(self.denied)
+        if 'page=' in path and 'workflows/python-package.yml/runs' in path:  # complete unfiltered listing of the workflow runs, paged
+            runs = [run for commit_runs in self.ci.values() for run in commit_runs]
+            page = int(path.rsplit('page=', 1)[1])
+            start = (page - 1) * publisher.CI_PAGE_SIZE
+            return dict(workflow_runs=runs[start:start + publisher.CI_PAGE_SIZE])
         match = re.search(r'head_sha=([0-9a-f]+)', path)
         if match:
             return dict(workflow_runs=self.ci.get(match.group(1), []))
@@ -404,6 +422,49 @@ class PublisherGuardTests(unittest.TestCase):
         runs.append(ci_run(APPROVED, 'failure', branch='main', number=3))
         with self.assertRaisesRegex(ValueError, 'on main'):
             publisher.require_green_ci(REPOSITORY, APPROVED, lambda path: dict(workflow_runs=runs))
+
+    def test_empty_filtered_listing_falls_back_to_the_complete_listing(self):
+        runs = [ci_run(APPROVED)]
+        self.assertEqual(publisher.require_green_ci(REPOSITORY, APPROVED, paged_listing(runs)),
+                         ['https://ci/develop/1'])
+
+    def test_wrong_commit_workflow_repository_or_event_does_not_count(self):
+        wrong = [ci_run('f' * 40), ci_run(APPROVED, path='.github/workflows/other.yml'),
+                 dict(ci_run(APPROVED), head_repository=dict(full_name='fork/project')),
+                 ci_run(APPROVED, event='pull_request')]
+        with self.assertRaisesRegex(ValueError, 'No python-package.yml run'):
+            publisher.require_green_ci(REPOSITORY, APPROVED, paged_listing(wrong))
+
+    def test_incomplete_or_cancelled_newest_run_is_refused(self):
+        for bad in (ci_run(APPROVED, status='in_progress', conclusion=None, number=2),
+                    ci_run(APPROVED, 'cancelled', number=2)):
+            runs = [ci_run(APPROVED, number=1), bad]
+            with self.assertRaisesRegex(ValueError, 'did not pass'):
+                publisher.require_green_ci(REPOSITORY, APPROVED, paged_listing(runs))
+
+    def test_newer_failure_is_not_hidden_by_an_older_success_across_pages(self):
+        filler = [ci_run('c' * 40, number=n) for n in range(3, 3 + publisher.CI_PAGE_SIZE)]
+        runs = [ci_run(APPROVED, 'failure', number=10)] + filler + [ci_run(APPROVED, number=1)]
+        with self.assertRaisesRegex(ValueError, 'did not pass'):
+            publisher.require_green_ci(REPOSITORY, APPROVED, paged_listing(runs))
+
+    def test_multiple_branches_are_each_required_across_pages(self):
+        filler = [ci_run('c' * 40, number=n) for n in range(3, 3 + publisher.CI_PAGE_SIZE)]
+        runs = [ci_run(APPROVED, number=1), ci_run(APPROVED, branch='main', number=2)] + filler
+        self.assertEqual(publisher.require_green_ci(REPOSITORY, APPROVED, paged_listing(runs)),
+                         ['https://ci/develop/1', 'https://ci/main/2'])
+
+    def test_listing_that_never_ends_fails_closed(self):
+        def endless(path):
+            return dict(workflow_runs=[] if 'page=' not in path else [ci_run('c' * 40)] * publisher.CI_PAGE_SIZE)
+        with self.assertRaisesRegex(ValueError, 'cannot be established'):
+            publisher.require_green_ci(REPOSITORY, APPROVED, endless)
+
+    def test_unavailable_evidence_fails_closed(self):
+        def broken(path):
+            raise ValueError('GitHub query failed')
+        with self.assertRaisesRegex(ValueError, 'GitHub query failed'):
+            publisher.require_green_ci(REPOSITORY, APPROVED, broken)
 
     def test_stable_assets_are_not_replaced_without_consent(self):
         require_stable_replacement_consent('beta', True, False)
