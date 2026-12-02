@@ -39,16 +39,51 @@ def github_json(path, missing_ok=False):
     return json.loads(result.stdout.decode('utf-8'))
 
 
+CI_WORKFLOW_PATH = '.github/workflows/python-package.yml'
+CI_PAGE_SIZE = 100
+CI_MAX_PAGES = 50
+
+
+def ci_workflow_runs(repository, commit, query=github_json):
+    """Every push run of the validation workflow for the commit, from a complete listing.
+
+    The filters of the workflow-runs endpoint (head_sha and event) can omit runs that exist: on 2026-12-02 a
+    filtered listing omitted the newest push runs that the unfiltered listing returned. The filtered listing
+    is therefore only an addition; the unfiltered listing is paged to its end and matched client-side. A listing that does not end within CI_MAX_PAGES is refused: the newest-run policy then
+    cannot be established.
+    """
+    filtered = query('repos/%s/actions/workflows/%s/runs?head_sha=%s&event=push&per_page=%d'
+                     % (repository, CI_WORKFLOW, commit, CI_PAGE_SIZE))['workflow_runs']
+    listed = []
+    for page in range(1, CI_MAX_PAGES + 1):
+        items = query('repos/%s/actions/workflows/%s/runs?per_page=%d&page=%d'
+                      % (repository, CI_WORKFLOW, CI_PAGE_SIZE, page))['workflow_runs']
+        listed.extend(items)
+        if len(items) < CI_PAGE_SIZE:
+            break
+    else:
+        raise ValueError('CI run listing for %s exceeds %d pages; the newest-run policy cannot be established'
+                         % (repository, CI_MAX_PAGES))
+    seen, runs = set(), []
+    for run in filtered + listed:
+        key = (run.get('id'), run.get('html_url'), run.get('head_sha'), run.get('run_number'))
+        if key in seen:
+            continue
+        seen.add(key)
+        if (run.get('head_sha') == commit and run.get('event') == 'push'
+                and run.get('path') == CI_WORKFLOW_PATH
+                and (run.get('head_repository') or {}).get('full_name') == repository):
+            runs.append(run)
+    return runs
+
+
 def require_green_ci(repository, commit, query=github_json):
     """The newest push run of the validation workflow must have passed on every branch that built the commit."""
-    runs = query('repos/%s/actions/workflows/%s/runs?head_sha=%s&event=push&per_page=50'
-                 % (repository, CI_WORKFLOW, commit))['workflow_runs']
     newest = {}
-    for run in runs:
-        if run['head_sha'] == commit and run['head_repository']['full_name'] == repository:
-            branch = run['head_branch']
-            if branch not in newest or run['run_number'] > newest[branch]['run_number']:
-                newest[branch] = run
+    for run in ci_workflow_runs(repository, commit, query):
+        branch = run['head_branch']
+        if branch not in newest or run['run_number'] > newest[branch]['run_number']:
+            newest[branch] = run
     require(newest, 'No %s run on a push of %s; push it and wait for GitHub Actions' % (CI_WORKFLOW, commit[:12]))
     for branch, run in sorted(newest.items()):
         require(run['status'] == 'completed' and run['conclusion'] == 'success',
