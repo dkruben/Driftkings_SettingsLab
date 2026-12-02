@@ -30,7 +30,27 @@ The evaluation refuses a record when the decision is not `APPROVED`, the approve
 5. Write the validation record for the stable, bound to the artifact commit and the package digest.
 6. `python build_tools/promote_release.py check --stable <X.Y.Z> --record <file> --record-digest <full-sha256> --commit <sha> --digest <full-sha256>` runs the read-only gate.
 7. Request the approval with the `promotion-gate.yml` workflow, route `direct`, the complete digests and the record file. The approval happens in the protected `stable-release` environment, and it has no waiver.
-8. `python build_tools/promote_release.py publish --stable <X.Y.Z> --record <file> --target <target>` previews the assets. Then `--confirm v<X.Y.Z>@<digest>` publishes exactly those bytes, and the remote asset digests are verified.
+8. `python build_tools/promote_release.py publish --stable <X.Y.Z> --record <file> --target <target>` previews the assets and reports the approval state; a preview needs no approval. Then `--confirm v<X.Y.Z>@<digest>` publishes exactly those bytes, only with the fresh protected approval described below, and the remote asset digests are verified.
+
+### Stable publication authorization
+
+The owner gives two approvals: the offline signing phrase, and the protected `stable-release` environment approval. The environment approval is the final publication authorization. One policy applies to `release.py publish --approved` and to `promote_release.py publish --confirm`. Its rules (exact binding, eligible reviewer, seven-day freshness measured from the approval job start, recheck before the release is public) are in [AI_CONTEXT.md](../AI_CONTEXT.md), section 7. The token selects the bytes; it never replaces the approval.
+
+With the release manager (`python -B build_tools/release.py …`):
+
+- `status <version>` is read-only.
+- `publish <version>` never makes anything public. It prints one owner review: identity, record, regions, automatic checks, K2, change impact, limitations and open decisions. When the committed record evaluates clean, it dispatches `promotion-gate.yml` once. A dispatch requests an approval and never grants one. No second dispatch is made while a matching run waits, is approved, or was dispatched in the last 15 minutes.
+- `publish <version> --approved` publishes a stable with that approval.
+- `resume <version>` reconciles and runs local steps; it never publishes or dispatches. `resume <version> --approved` continues an authorized publication and recovers an existing matching draft. A published release is never overwritten.
+- Beta publication is unchanged: the beta gate run plus `--confirm <token>`. `--approved` is refused for a beta.
+
+**Change impact.** `validate` and the gate classify the changes since the newest published stable release. The categories and the single evaluator relaxation are in [AI_CONTEXT.md](../AI_CONTEXT.md), section 7. In short:
+
+- Documentation or version-only changes need no release.
+- Release-manager, validation, K2 and test changes leave the runtime unaffected.
+- Signing, publication, installer and updater changes need their rows and negative tests.
+- Unknown paths get the full policy.
+- K2 is always required. Results stay `NOT TESTED` until someone tests them.
 
 The combined `build --stable X.Y.Z --target T` without `--unsigned` still signs on the host with `--key` (default `release-signing.key`). It is the legacy route and needs the private seed on the build host, so it is not used for stable releases.
 

@@ -473,8 +473,12 @@ class ValidateCase(SyntheticCase):
         self.suite_calls.append(argv)
         return self.suite_output
 
-    def validate(self, version=STABLE, facts=None, run_suites=False, run_k2=False, ci=None, checkout=None):
+    def validate(self, version=STABLE, facts=None, run_suites=False, run_k2=False, ci=None, checkout=None,
+                 impact_git=None):
         facts = facts or facts_for(version, self.candidate)
+
+        def no_history(*args):
+            raise OSError('no git history in this test')
         messages = []
         ci_result = ci if ci is not None else (lambda *args, **kwargs: ['https://github.example/runs/1'])
         with mock.patch.object(release, 'observe', lambda *args, **kwargs: facts), \
@@ -482,7 +486,9 @@ class ValidateCase(SyntheticCase):
             code = release.command_validate(version, run_suites=run_suites, run_k2=run_k2,
                                             suite_runner=self.suite_runner, k2_execute=self.k2_execute,
                                             k2_verify=self.k2_verify, say=messages.append,
-                                            checkout=checkout or (COMMIT, 't' * 40, True))
+                                            checkout=checkout or (COMMIT, 't' * 40, True),
+                                            impact_git=impact_git or no_history,
+                                            impact_published=lambda tag: tag == 'v1.2.2')
         self.assertEqual(code, 0)
         folder = self.validation / version
         text = (folder / 'validation-record.md').read_text(encoding='utf-8')
@@ -495,6 +501,41 @@ class ValidateCase(SyntheticCase):
             if cells and cells[0] == name:
                 return cells
         self.fail('no row ' + name)
+
+
+class Impact(ValidateCase):
+    def history(self, listing):
+        def run(*args):
+            if args[:2] == ('tag', '--list'):
+                return 'v1.2.2\n'
+            if args[0] == 'rev-list':
+                return 'b' * 40
+            if 'diff' in args:
+                return listing
+            raise OSError(args)
+        return run
+
+    def test_unknown_impact_targets_every_row_and_claims_nothing(self):
+        text, summary, message = self.validate()
+        self.assertIn('unknown', summary['impact']['summary'])
+        self.assertEqual(self.row(text, 'battle.markers')[-1], 'Impact unknown: full policy')
+        self.assertIn('Change impact: unknown; full policy applies', message)
+        self.assertNotIn('| PASS | -', text)
+
+    def test_targeted_rows_are_noted_and_results_stay_not_tested(self):
+        text, summary, message = self.validate(impact_git=self.history('M\0mod/res/gui/gameface/x.js\0'))
+        self.assertEqual(summary['impact']['categories'], ['gameface'])
+        self.assertIn('Targeted by change impact (gameface)', self.row(text, 'ui.gameface')[-1])
+        self.assertIn('Not targeted', self.row(text, 'battle.markers')[-1])
+        self.assertEqual(set(self.row(text, 'ui.gameface')[3:-1]), {'NOT TESTED'})
+        self.assertIn('Change impact: ', message)
+        self.assertIn('distributed product affected', message)
+
+    def test_tooling_only_change_is_reported_runtime_unaffected(self):
+        _, summary, message = self.validate(impact_git=self.history('M\0build_tools/release.py\0'))
+        self.assertTrue(summary['impact']['runtimeUnaffected'])
+        self.assertFalse(summary['impact']['releaseRequired'])
+        self.assertIn('distributed runtime unaffected', message)
 
 
 class Drafts(ValidateCase):

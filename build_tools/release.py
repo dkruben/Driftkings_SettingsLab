@@ -15,13 +15,18 @@
                                           exact candidate is reused; --run-suites runs missing suites and --k2 runs
                                           the isolated K2 executor. Regional decisions, the K2 state and the final
                                           decision stay for the owner; validate never approves.
-  publish <version> [--confirm TOKEN]     preview by default. With the token: one reconciled draft, full remote asset
-                                          verification, then publication through the existing promotion checks.
-  resume  <version> [--target T] [--confirm X]
+  publish <version> [--approved | --confirm TOKEN]
+                                          preview by default: never public. The preview prints the owner review and,
+                                          for a stable release whose record is complete, dispatches the protected
+                                          promotion gate once (a dispatch is never an approval). --approved executes
+                                          a stable publication authorized by a fresh stable-release environment
+                                          approval of this exact candidate; the approval is checked again right
+                                          before the release is made public. Beta publication keeps --confirm TOKEN.
+                                          The legacy stable --confirm TOKEN still requires the same approval.
+  resume  <version> [--target T] [--confirm X] [--approved]
                                           runs the next local step that needs no authorization (build, signing
-                                          preparation, finalization). Stops before signing, publication, and owner
-                                          steps (validation, environment approval), which need the printed
-                                          phrase or token.
+                                          preparation, finalization) and reconciles drafts. It never publishes
+                                          unless --approved (stable) or the token (beta) is passed.
 
 The existing tools stay operational and remain the implementation: promote_release.py, sign_candidate.py,
 sign_release.py, publish_release.py. State under build/release_state is advisory: every decision is re-derived from
@@ -36,6 +41,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -157,10 +163,18 @@ def create_draft(remote, tag, commit, create, persist, delays=VISIBILITY_DELAYS)
 class ManagedContext(promotion.Context):
     """The existing promotion context, with three changes: GitHub reads use the bounded reader, draft creation is
     reconciled, and every draft operation is recorded in the advisory state before it is attempted. Everything else
-    (gate checks, asset verification, publication) is the existing promotion code."""
-    def __init__(self, remote, tag, commit, persist):
+    (the stable authorization policy, asset verification, publication) is the existing promotion code.
+
+    authorize replaces the GitHub approval read in tests only; production uses promote_release's policy."""
+    def __init__(self, remote, tag, commit, persist, authorize=None):
         super(ManagedContext, self).__init__()
         self.remote, self.tag, self.commit, self.persist = remote, tag, commit, persist
+        self.authorize = authorize
+
+    def stable_authorization(self, version, commit, inventory_digest, record_sha256):
+        if self.authorize is not None:
+            return self.authorize()
+        return super(ManagedContext, self).stable_authorization(version, commit, inventory_digest, record_sha256)
 
     def query(self, path, missing_ok=False):
         return self.remote.query(path, missing_ok)
@@ -320,9 +334,18 @@ def _tag_commit(tag):
 
 
 def _gate(remote, version, facts, check):
-    """The approved environment run for this exact build, through the existing gate lookup (read-only)."""
+    """The approved environment run for this exact build (read-only). Stable: the full protected authorization."""
     if check.get('gate'):
         return check['gate'](version, facts)
+    if facts['channel'] == 'stable':
+        try:
+            result = authorization(remote, facts)
+        except ReleaseError as error:
+            facts['approvalError'] = str(error)
+            return None
+        if result['status'] != 'approved':
+            facts['approvalError'] = 'approval %s: %s' % (result['status'], result.get('reason', '-'))
+        return result
     try:
         return promotion.find_gate(_GateContext(remote), version, facts['commit'], facts['artifactsDigest'], False,
                                    title=promotion.direct_gate_title(version, facts['commit'], facts['artifactsDigest'],
@@ -336,6 +359,50 @@ class _GateContext(object):
     def __init__(self, remote):
         self.repository = remote.repository
         self.query = remote.query
+
+
+# ------------------------------------------------------------------------------- stable publication authorization
+
+GATE_PATH = promotion.GATE_PATH
+GATE_VALIDATE_JOB = promotion.GATE_VALIDATE_JOB
+APPROVAL_WINDOW = promotion.APPROVAL_WINDOW
+DISPATCH_GRACE = 15 * 60             # a dispatched gate run may take this long to appear in the listing
+
+
+def gate_title(facts):
+    """The direct-route run-name: route, version, artifact commit, full inventory digest, full record digest."""
+    return promotion.direct_gate_title(facts['version'], facts['commit'], facts['artifactsDigest'],
+                                       facts['recordSha256'])
+
+
+def authorization(remote, facts, now=None):
+    """promote_release.stable_authorization for the observed candidate; unreadable evidence raises ReleaseError."""
+    try:
+        return promotion.stable_authorization(_GateContext(remote), facts['version'], facts['commit'],
+                                              facts['artifactsDigest'], facts['recordSha256'], now)
+    except ValueError as error:
+        raise ReleaseError(str(error))
+
+
+def authorize(remote, facts, check, now=None):
+    """The exact, fresh protected approval, or ReleaseError. check['gate'] replaces GitHub in tests."""
+    if facts['decision'] != 'APPROVED':
+        raise ReleaseError('The validation record is not APPROVED; publication refuses')
+    result = check['gate'](facts['version'], facts) if check.get('gate') else authorization(remote, facts, now)
+    try:
+        return promotion.require_authorized(result, facts['version'])
+    except ValueError as error:
+        raise ReleaseError(str(error))
+
+
+def default_dispatch(repository, inputs):
+    """Dispatch the protected promotion gate on main. A dispatch requests an approval; it never grants one."""
+    with tempfile.TemporaryDirectory(prefix='dk-gate-') as folder:
+        body = Path(folder) / 'dispatch.json'
+        body.write_text(json.dumps(dict(ref=promotion.STABLE_BRANCH, inputs=inputs)), encoding='utf-8')
+        subprocess.run(['gh', 'api', '-X', 'POST', 'repos/%s/actions/workflows/%s/dispatches'
+                        % (repository, promotion.GATE_WORKFLOW), '--input', str(body)],
+                       cwd=str(ROOT), check=True, stdout=subprocess.DEVNULL)
 
 
 def stage_results(facts):
@@ -431,9 +498,19 @@ def next_step(facts):
         return 'manual', 'verification failed: %s' % (facts['verifyError'] or facts['signatureError'] or 'see status')
     if facts['decision'] != 'APPROVED':
         return 'manual', 'validation: owner approval of the record is required'
+    stable = facts['channel'] == 'stable'
     if not (facts['approval'] and facts['approval'].get('status') == 'approved'):
+        if stable:
+            status = (facts['approval'] or {}).get('status', 'missing')
+            if status == 'pending':
+                return 'manual', 'approval: approve the pending promotion gate run in stable-release (owner action)'
+            return 'publish-preview', ('publish %s: owner review and protected approval request (approval %s)'
+                                       % (version, status))
         return 'manual', ('approval: dispatch promotion-gate.yml with request_approval and approve it in '
                           'stable-release (owner action)')
+    if stable:
+        return 'publish', 'publish %s --approved%s' % (version, ' (recovers the existing draft)'
+                                                       if facts['drafts'] else '')
     if not facts['drafts']:
         return 'publish-preview', 'publish preview; then publish --confirm %s' % token
     return 'publish', 'publish %s --confirm %s' % (version, token)
@@ -635,30 +712,110 @@ def _finalize(facts, say):
         raise ReleaseError('Finalization stopped with exit code %s; see the messages above' % code)
 
 
-def _publish(facts, confirm, remote, persist, say):
+def _publish(facts, confirm, remote, persist, say, approved=False, check=None):
+    """Preview (never public) unless execution intent is given: --approved (stable) or the token.
+
+    A stable publication always needs the fresh protected approval of this exact candidate, whichever flag is
+    used, and it is checked again immediately before the draft is made public. Beta keeps the token semantics.
+    """
+    check = check or {}
     token = publication_token(facts)
     if facts['published']:
         say('%s is already published; nothing to do.' % facts['tag'])
-        return
+        return False
     if not (facts['folderExists'] and facts['signed'] and facts['verified']):
         raise ReleaseError('The candidate is not finalized, signed and verified; publication refuses. %s'
                            % next_step(facts)[1])
+    stable = facts['channel'] == 'stable'
+    if approved and not stable:
+        raise ReleaseError('--approved applies to stable releases; beta publication keeps --confirm <token>')
     if confirm is not None and confirm != token:
         raise ReleaseError('--confirm must be exactly %s' % token)
-    approved = bool(facts['approval'] and facts['approval'].get('status') == 'approved')
-    if confirm is not None and not approved:
+    execute = approved or confirm is not None
+    if stable and execute:
+        authorize(remote, facts, check)   # early refusal; promote_release.run_publish enforces it again, twice
+    elif execute and not (facts['approval'] and facts['approval'].get('status') == 'approved'):
         # Defence in depth: promote_release.run_publish enforces the same gate, but a draft is never created without it.
         raise ReleaseError('No approved environment run for this build; publication refuses. %s'
                            % next_step(facts)[1])
-    stable = facts['channel'] == 'stable'
     args = argparse.Namespace(
         stable=facts['version'] if stable else None, beta=None if stable else facts['version'],
         record=str(ROOT / facts['recordPath']) if stable and facts['recordPath'] else None,
-        commit=facts['commit'], target=facts['target'], confirm=confirm, waive_environment_review=False)
-    context = ManagedContext(remote, facts['tag'], facts['commit'], persist)
+        commit=facts['commit'], target=facts['target'], confirm=token if execute else None,
+        waive_environment_review=False)
+    context = ManagedContext(remote, facts['tag'], facts['commit'], persist,
+                             (lambda: check['gate'](facts['version'], facts)) if check.get('gate') else None)
     guarded(promotion.run_publish, context, args)
-    if confirm is not None:
+    if execute:
         say('Published %s from %s.' % (facts['tag'], facts['commit'][:12]))
+    return execute
+
+
+def owner_review(facts, remote=None):
+    """One consolidated view for the owner's final review, from the committed record and the validation draft."""
+    lines = ['Owner review for %s (%s)' % (facts['version'], facts['channel']),
+             'Candidate: commit %s, package %s, inventory %s' % (facts['commit'], facts['wotmodSha256'],
+                                                                 facts['inventorySha256'])]
+    record_text = None
+    if facts['recordPath']:
+        record_text = (ROOT / facts['recordPath']).read_text(encoding='utf-8')
+        lines.append('Validation record: %s (sha256 %s), decision %s' % (facts['recordPath'], facts['recordSha256'],
+                                                                         facts['decision']))
+        try:
+            tables = validation_record.parse(record_text)
+            lines.append('Regions: ' + '; '.join('%s %s' % (row[0], row[1]) for row in tables['Regiões']))
+            lines.append('Automated: ' + '; '.join('%s %s' % (row[0], row[2]) for row in tables['Testes automáticos']))
+            lines.append('Known issues: ' + ('; '.join('%s %s %s' % (row[0], row[1], row[2])
+                                                       for row in tables['Problemas conhecidos']) or 'none'))
+        except (ValueError, KeyError, IndexError) as error:
+            lines.append('Record cannot be parsed: %s' % error)
+    else:
+        lines.append('Validation record: none committed')
+    summary = VALIDATION_ROOT / facts['version'] / 'validation-summary.json'
+    if summary.is_file():
+        data = json.loads(summary.read_text(encoding='utf-8'))
+        lines.append('K2 evidence: %s' % (data.get('k2') or {}).get('text', '-'))
+        impact = data.get('impact') or {}
+        if impact:
+            lines.append('Change impact: %s' % impact.get('summary', '-'))
+    lines.append('Known limitations: ' + ' '.join(OWNER_LIMITATIONS))
+    problems = []
+    if record_text is not None:
+        try:
+            validation_record.evaluate(record_text, facts['version'], facts['version'], facts['commit'],
+                                       impact=record_impact(facts, remote=remote))
+        except ValueError as error:
+            problems = [str(error)]
+    lines.append('Decisions still required: ' + ('; '.join(problems) if problems else
+                                                  ('none' if record_text is not None else 'the validation record')))
+    approval = facts['approval'] or {}
+    lines.append('Protected approval: %s%s' % (approval.get('status', 'missing'),
+                                               (' (%s)' % approval['run']) if approval.get('run') else ''))
+    return '\n'.join(lines), (record_text is not None and not problems)
+
+
+def _request_approval(facts, remote, dispatch, say, recent):
+    """Dispatch the protected gate once for a complete record; never when a matching run waits or is approved."""
+    status = (facts['approval'] or {}).get('status')
+    title = gate_title(facts)
+    if status in ('approved', 'pending'):
+        say('Protected approval is %s; no gate dispatch.' % status)
+        return None
+    if recent is not None and recent.get('title') == title and time.time() - recent.get('at', 0) < DISPATCH_GRACE:
+        say('A gate run for this candidate was dispatched at %s and may not be listed yet; no second dispatch.'
+            % time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(recent['at'])))
+        return None
+    if facts['approvalError'] and status is None:
+        say('Protected approval cannot be read (%s); no gate dispatch.' % facts['approvalError'])
+        return None
+    text = (ROOT / facts['recordPath']).read_text(encoding='utf-8')
+    inputs = dict(route='direct', version=facts['version'], stable_commit=facts['commit'],
+                  artifacts_digest=facts['artifactsDigest'], record_digest=facts['recordSha256'], record=text,
+                  request_approval='true')
+    dispatch(remote.repository, inputs)
+    say('Dispatched %s for %s. Approve it in %s; then run: publish %s --approved'
+        % (promotion.GATE_WORKFLOW, title, promotion.GATE_ENVIRONMENT, facts['version']))
+    return dict(title=title, at=time.time())
 
 
 # ------------------------------------------------------------------------------------------------------- commands
@@ -740,20 +897,39 @@ def command_verify(version, say=print):
     return 1 if failed else 0
 
 
-def command_publish(version, confirm=None, remote=None, verifiers=None, say=print):
+def command_publish(version, confirm=None, remote=None, verifiers=None, say=print, approved=False, dispatch=None):
+    """Preview (default), or publication with explicit intent: --approved (stable) or --confirm TOKEN.
+
+    The stable preview prints the owner review and, when the committed record evaluates clean, dispatches the
+    protected promotion gate once. The dispatch is recorded in the advisory state to avoid a duplicate."""
     remote = remote_or_default(remote)
+    check = dict(verifiers or {})
     notes = []
     with locked(version):
         facts = observe(version, remote, verifiers)
-        _publish(facts, confirm, remote, persist_operation(version, identity_of(facts), notes), say)
+        executed = _publish(facts, confirm, remote, persist_operation(version, identity_of(facts), notes), say,
+                            approved=approved, check=check)
+        if not executed and facts['channel'] == 'stable' and not facts['published'] and facts['verified']:
+            review, complete = owner_review(facts, remote)
+            say(review)
+            if complete:
+                status, data = state_store.read_state(version)
+                recent = (data or {}).get('gateDispatch') if status == 'ok' else None
+                sent = _request_approval(facts, remote, dispatch or default_dispatch, say, recent)
+                if sent is not None:
+                    update_state(version, identity_of(facts), lambda state: state.update(gateDispatch=sent), notes)
+            else:
+                say('Gate not dispatched: complete the validation decisions first.')
         save_observation(version, observe(version, remote, verifiers), notes)
     return 0
 
 
-def command_resume(version, remote=None, verifiers=None, confirm=None, target=None, say=print):
+def command_resume(version, remote=None, verifiers=None, confirm=None, target=None, say=print, approved=False):
     """Run the next steps that need no authorization, one at a time, re-observing after each.
 
-    Stops before signing (needs the printed phrase), publication (needs the printed token) and owner steps.
+    Stops before signing (needs the printed phrase), publication and owner steps. It never publishes unless the
+    execution intent is explicit: --approved (stable, with the fresh protected approval) or the token (beta).
+    It never dispatches the promotion gate.
     """
     remote = remote_or_default(remote)
     notes, ran = [], []
@@ -782,12 +958,18 @@ def command_resume(version, remote=None, verifiers=None, confirm=None, target=No
                 _finalize(facts, say)
                 ran.append('finalize')
             elif kind in ('publish', 'publish-preview'):
-                if confirm is not None and confirm == publication_token(facts):
-                    _publish(facts, confirm, remote, persist_operation(version, identity_of(facts), notes), say)
+                persist = persist_operation(version, identity_of(facts), notes)
+                if approved and kind == 'publish':
+                    _publish(facts, None, remote, persist, say, approved=True, check=dict(verifiers or {}))
+                    ran.append('publish')
+                elif confirm is not None and confirm == publication_token(facts):
+                    _publish(facts, confirm, remote, persist, say, check=dict(verifiers or {}))
                     ran.append('publish')
                 else:
-                    _publish(facts, None, remote, persist_operation(version, identity_of(facts), notes), say)
+                    _publish(facts, None, remote, persist, say, check=dict(verifiers or {}))
                     ran.append('publish preview')
+                    if approved:
+                        say('--approved: no fresh protected approval of this candidate yet; nothing was published.')
                 break
             else:
                 break
@@ -826,6 +1008,23 @@ def _cell(text):
 def _git(*args):
     return subprocess.run(['git'] + list(args), cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           universal_newlines=True).stdout.strip()
+
+
+def _git_checked(*args):
+    """git output, raising on failure (the impact classifier then applies the full policy)."""
+    return subprocess.run(['git'] + list(args), cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          check=True, universal_newlines=True, encoding='utf-8').stdout
+
+
+def record_impact(facts, run_git=None, published=None, remote=None):
+    """Change impact of this candidate against the previous published stable release; None when unknown (full
+    policy). published(tag) defaults to a GitHub read of the release of that tag."""
+    if not facts.get('commit'):
+        return None
+    if published is None:
+        remote = remote_or_default(remote)
+        published = promotion.published_stable(remote.query, remote.repository)
+    return validation_record.change_impact(facts['version'], facts['commit'], run_git or _git_checked, published)
 
 
 def checkout_identity():
@@ -1046,16 +1245,28 @@ def _k2(facts, run_k2, execute, verify, folder):
     return _cell(text), reference
 
 
-def _write_draft(facts, automated, k2_text, game, regions):
+def impact_notes(impact):
+    """In-game row notes from the change impact. Notes only guide: every result stays NOT TESTED."""
+    if impact is None:
+        return {name: 'Impact unknown: full policy' for name in validation_record.ALL_ROWS}
+    targeted = set(impact['targetedRows'])
+    text = ', '.join(impact['categories']) or 'no change'
+    return {name: ('Targeted by change impact (%s)' % text if name in targeted else
+                   'Not targeted by change impact (%s); evaluator rules unchanged' % text)
+            for name in validation_record.ALL_ROWS}
+
+
+def _write_draft(facts, automated, k2_text, game, regions, impact=None):
     """Render and evaluate the draft. Returns (record text, problems): the decision is PENDING, so problems remain."""
     target = facts['version'] if facts['channel'] == 'stable' else validation_record.stable_target(facts['version'])
     issues = (('K2', 'BLOCKER', 'OPEN', 'updater.check, updater.apply', k2_text),)
     builds, evidence = regions
     text = validation_record.render(facts['version'], target, facts['commit'] or '<commit-completo>', game,
                                     facts['wotmodSha256'] or '<sha256-do-driftkings.wotmod>', automated=automated,
-                                    region_builds=builds, region_evidence=evidence, issues=issues)
+                                    region_builds=builds, region_evidence=evidence, issues=issues,
+                                    notes=impact_notes(impact))
     try:
-        validation_record.evaluate(text, facts['version'], target, facts['commit'])
+        validation_record.evaluate(text, facts['version'], target, facts['commit'], impact=impact)
         problems = []
     except ValueError as error:
         problems = [line for line in str(error).split('\n') if line.strip()] or [str(error)]
@@ -1063,7 +1274,8 @@ def _write_draft(facts, automated, k2_text, game, regions):
 
 
 def command_validate(version, verifiers=None, run_suites=False, run_k2=False, ci_query=None, suite_runner=None,
-                     python=sys.executable, k2_execute=None, k2_verify=None, checkout=None, say=print):
+                     python=sys.executable, k2_execute=None, k2_verify=None, checkout=None, say=print,
+                     impact_git=None, impact_published=None):
     """Draft the validation record of one candidate under build/validation/<version>. Approves nothing.
 
     Reuses suite and K2 evidence bound to this exact candidate; runs missing suites only with run_suites and K2
@@ -1084,7 +1296,8 @@ def command_validate(version, verifiers=None, run_suites=False, run_k2=False, ci
         k2_text, k2_ref = _k2(facts, run_k2, k2_execute or k2_validation.execute,
                               k2_verify or k2_validation.verify_evidence, folder / 'k2')
         regions = _regions(facts, game, _signed_build_report(facts))
-        text, problems = _write_draft(facts, automated, k2_text, game, regions)
+        impact = record_impact(facts, impact_git, impact_published)
+        text, problems = _write_draft(facts, automated, k2_text, game, regions, impact)
         folder.mkdir(parents=True, exist_ok=True)
         record = folder / 'validation-record.md'
         record.write_text(text, encoding='utf-8')
@@ -1092,6 +1305,8 @@ def command_validate(version, verifiers=None, run_suites=False, run_k2=False, ci
         summary = dict(version=version, channel=facts['channel'], identity=identity_of(facts), recordSha256=digest,
                        automated={name: list(item) for name, item in automated.items()}, suites=suite_refs,
                        k2=dict(k2_ref, text=k2_text), regions=regions[1], problems=problems, notes=notes,
+                       impact=impact or dict(summary='unknown: no previous stable release or unreadable history; '
+                                                     'full policy applies'),
                        generatedAt=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
         (folder / 'validation-summary.json').write_text(json.dumps(summary, indent=2, ensure_ascii=False) + '\n',
                                                        encoding='utf-8')
@@ -1100,11 +1315,11 @@ def command_validate(version, verifiers=None, run_suites=False, run_k2=False, ci
             state['evidence'] = dict(validationDraft=dict(path=str(record), sha256=digest),
                                      suites=suite_refs, k2=k2_ref, observedAt=summary['generatedAt'])
         update_state(version, identity_of(facts), mutate, notes)
-    say(owner_summary(version, facts, automated, k2_text, problems, record, regions[1], notes))
+    say(owner_summary(version, facts, automated, k2_text, problems, record, regions[1], notes, impact))
     return 0
 
 
-def owner_summary(version, facts, automated, k2_text, problems, record, regions, notes=()):
+def owner_summary(version, facts, automated, k2_text, problems, record, regions, notes=(), impact=None):
     names = [name for name, _ in validation_record.AUTOMATED]
     rows = ['%s %s' % (name, automated.get(name, (validation_record.NOT_TESTED, ''))[0]) for name in names]
     not_run = [name for name in names
@@ -1125,6 +1340,10 @@ def owner_summary(version, facts, automated, k2_text, problems, record, regions,
              'Automated: ' + '; '.join(rows),
              'Regional (decisions PENDING): ' + '; '.join('%s: %s' % item for item in sorted(regions.items())),
              'K2: ' + k2_text,
+             'Change impact: ' + (impact['summary'] + '; targeted rows: %d of %d; regional: %s; negative tests: %s'
+                                  % (len(impact['targetedRows']), len(validation_record.ALL_ROWS), impact['regional'],
+                                     'required' if impact['negativeTests'] else 'not required')
+                                  if impact else 'unknown; full policy applies'),
              'Not performed: ' + (', '.join(not_run) or 'none') + '; every in-game row (owner).',
              'Known limitations: ' + ' '.join(OWNER_LIMITATIONS),
              'Owner decisions: each regional decision, the K2 state, waivers, and the final decision. '
@@ -1169,7 +1388,9 @@ def main(argv=None):
     sign.add_argument('--confirm', help='the phrase printed by sign')
     publish = commands.add_parser('publish', help='publication preview, or publication with --confirm')
     publish.add_argument('version')
-    publish.add_argument('--confirm', help='<tag>@<inventory digest> printed by the preview')
+    publish.add_argument('--confirm', help='beta: <tag>@<inventory digest> printed by the preview')
+    publish.add_argument('--approved', action='store_true',
+                         help='stable: publish with the fresh protected approval of this exact candidate')
     validate = commands.add_parser('validate', help='draft the validation record; approves nothing')
     validate.add_argument('version')
     validate.add_argument('--run-suites', action='store_true',
@@ -1179,6 +1400,8 @@ def main(argv=None):
     resume.add_argument('version')
     resume.add_argument('--target', help='needed when the next step is a build')
     resume.add_argument('--confirm', help='the phrase for signing or the token for publication, when it is the next step')
+    resume.add_argument('--approved', action='store_true',
+                        help='stable: continue into an authorized publication when it is the next step')
     args = parser.parse_args(argv)
     try:
         state_store.valid_version(args.version)
@@ -1195,8 +1418,8 @@ def main(argv=None):
         if args.command == 'validate':
             return command_validate(args.version, run_suites=args.run_suites, run_k2=args.k2)
         if args.command == 'publish':
-            return command_publish(args.version, confirm=args.confirm)
-        return command_resume(args.version, confirm=args.confirm, target=args.target)
+            return command_publish(args.version, confirm=args.confirm, approved=args.approved)
+        return command_resume(args.version, confirm=args.confirm, target=args.target, approved=args.approved)
     except (ReleaseError, state_store.StateError) as error:
         print('Stopped: %s' % error, file=sys.stderr)
         return 2

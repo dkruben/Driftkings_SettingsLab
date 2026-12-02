@@ -1,19 +1,28 @@
 name: Validate mod sources and configurations
 
-# One validation job for every commit that reaches a permanent branch, and for every pull request into one.
+# One validation job for every commit pushed to a permanent or release branch, and for pull requests into develop.
 # Release packaging is not run here: the compiler and the publication tools do that explicitly.
+#
+# Pull requests into main are not validated separately: the required `validate` check of such a pull request is the
+# push run of its head commit on develop or release/**, and the strict up-to-date rule makes the merge result's tree
+# equal to that head. No rule restricts the source branch of a pull request into main; a head commit that no push run
+# validated simply has no `validate` check, so the required check is missing and the merge stays blocked.
+# Push runs are release evidence (the newest push run of a commit must pass on every branch that built it), so each
+# push run has its own concurrency group (its unique run id) and is never cancelled or replaced, even when main and
+# develop point to the same commit or the same commit is pushed again. Only superseded pull request runs into
+# develop are cancelled.
 on:
   push:
     branches: [main, develop, 'release/**']
   pull_request:
-    branches: [main, develop]
+    branches: [develop]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.ref) || format('ci-push-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate:

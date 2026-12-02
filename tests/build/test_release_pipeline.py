@@ -190,21 +190,28 @@ class PipelineCase(unittest.TestCase):
                 item['draft'] = False
 
     def _run_publish(self, context, args):
-        """Mirrors the draft steps of promote_release.run_publish: gate-free here, since the gate has its own suite."""
+        """Mirrors the draft and stable authorization steps of promote_release.run_publish. The authorization is read
+        through context.stable_authorization, as run_publish does; its GitHub policy has its own suite."""
         folder = promotion.release_folder(self.version)
         # As run_publish does: the provenance file is written before the confirmation check.
         (folder / 'promotion.json').write_text('{"provenance": "stub"}', encoding='utf-8')
         token = 'v%s@%s' % (self.version, promotion.artifacts_digest_full(folder)[:16])
+        binding = (self.version, COMMIT, promotion.artifacts_digest_full(folder), 'r' * 64)
         if args.confirm is None:
             self.calls['preview'] += 1
             self.say('preview only; pass --confirm ' + token)
             return
+        if args.stable:
+            promotion.require_authorized(context.stable_authorization(*binding), self.version)
         if args.confirm != token:
             raise ValueError('--confirm must be exactly ' + token)
-        context.create_draft(['gh', 'release', 'create', 'v' + self.version], [], {})
+        if len(self.remote.listed('v' + self.version)) != 1:        # as run_publish: one existing draft is reused
+            context.create_draft(['gh', 'release', 'create', 'v' + self.version], [], {})
         drafts = [item for item in self.remote.releases if item['draft']]
         if len(drafts) != 1:
             raise ValueError('Expected exactly one draft; found %d' % len(drafts))
+        if args.stable:                                             # as run_publish: recheck before public
+            promotion.require_authorized(context.stable_authorization(*binding), self.version)
         context.publish_draft(drafts[0])
 
     def _finalize_subprocess(self, command):
@@ -386,9 +393,9 @@ class RefusalTests(PipelineCase):
     def test_missing_approval_blocks_a_confirmed_publication_and_creates_no_draft(self):
         self.signed_and_finalized()
         self.verifiers = dict(gate=lambda version, facts: None)
-        self.assertEqual(self.status()['nextKind'], 'manual')
-        with self.assertRaisesRegex(release.ReleaseError, 'No approved environment run'):
-            self.publish(confirm=self.token())
+        self.assertEqual(self.status()['nextKind'], 'publish-preview')   # preview and approval request only
+        with self.assertRaisesRegex(release.ReleaseError, 'fresh protected approval'):
+            self.publish(confirm=self.token())                           # the legacy token never bypasses it
         self.assertEqual(self.remote.releases, [])
         self.assertEqual(self.remote.create_calls, 0)
 
@@ -562,6 +569,135 @@ class BetaCase(PipelineCase):
         self.resume(target=TARGET, confirm=self.token())
         self.assertEqual(len(self.remote.releases), 1)
         self.assertEqual(self.calls['build'], 1)
+
+
+    def test_beta_refuses_approved_and_keeps_the_token(self):
+        self.signed_and_finalized()
+        with self.assertRaisesRegex(release.ReleaseError, '--approved applies to stable'):
+            release.command_publish(self.version, remote=self.remote, verifiers=self.verifiers, say=self.say,
+                                    approved=True)
+        self.assertEqual(self.remote.create_calls, 0)
+        self.publish(confirm=self.token())                         # beta: the token publishes, as before
+        self.assertFalse(self.remote.releases[0]['draft'])
+
+
+class AuthorizationFlowTests(PipelineCase):
+    """Stable publication: preview, one approval request, publication only with the fresh protected approval."""
+
+    def setUp(self):
+        super(AuthorizationFlowTests, self).setUp()
+        self.dispatched = []
+        self.answers = []
+        self.verifiers = dict(gate=self._gate)
+
+    def _gate(self, version, facts):
+        return self.answers.pop(0) if len(self.answers) > 1 else (self.answers[0] if self.answers else APPROVED)
+
+    def approved_publish(self):
+        return release.command_publish(self.version, remote=self.remote, verifiers=self.verifiers, say=self.say,
+                                       approved=True, dispatch=lambda *args: self.dispatched.append(args))
+
+    def preview(self):
+        return release.command_publish(self.version, remote=self.remote, verifiers=self.verifiers, say=self.say,
+                                       dispatch=lambda *args: self.dispatched.append(args))
+
+    def test_publish_approved_publishes_with_the_protected_approval_and_no_token(self):
+        self.signed_and_finalized()
+        self.assertEqual(self.status()['nextKind'], 'publish')
+        self.assertEqual(self.status()['next'], 'publish %s --approved' % self.version)
+        self.approved_publish()
+        self.assertEqual(len(self.remote.releases), 1)
+        self.assertFalse(self.remote.releases[0]['draft'])
+        self.assertEqual(self.dispatched, [])
+
+    def test_the_approval_is_checked_again_before_publication_and_the_draft_stays_recoverable(self):
+        self.signed_and_finalized()
+        expired = dict(status='expired', reason='approved more than seven days ago')
+        # observe, early refusal check, run_publish before the draft, then its recheck before public
+        self.answers = [APPROVED, APPROVED, APPROVED, expired]
+        with self.assertRaisesRegex(release.ReleaseError, 'fresh protected approval'):
+            self.approved_publish()
+        self.assertEqual(len(self.remote.releases), 1)
+        self.assertTrue(self.remote.releases[0]['draft'])          # never made public
+        self.assertEqual(self.calls['publish'], 0)
+        self.answers = [APPROVED]
+        self.assertIn('recovers the existing draft', self.status()['next'])
+        self.approved_publish()                                     # the existing draft is recovered, not recreated
+        self.assertEqual(self.remote.create_calls, 1)
+        self.assertFalse(self.remote.releases[0]['draft'])
+
+    def test_missing_expired_rejected_or_pending_approval_never_publishes(self):
+        self.signed_and_finalized()
+        for status in ('missing', 'expired', 'rejected', 'pending'):
+            self.answers = [dict(status=status, reason='synthetic')]
+            with self.assertRaisesRegex(release.ReleaseError, 'fresh protected approval'):
+                self.approved_publish()
+            with self.assertRaisesRegex(release.ReleaseError, 'fresh protected approval'):
+                self.publish(confirm=self.token())                  # the legacy token never bypasses it
+        self.assertEqual(self.remote.releases, [])
+
+    def test_a_published_release_is_never_overwritten(self):
+        self.signed_and_finalized()
+        self.approved_publish()
+        self.approved_publish()
+        self.assertEqual(self.remote.create_calls, 1)
+        self.assertEqual(self.calls['publish'], 1)
+
+    def test_preview_is_never_public_and_an_incomplete_record_dispatches_nothing(self):
+        self.signed_and_finalized()
+        self.answers = [dict(status='missing', reason='no gate run')]
+        self.preview()
+        self.assertEqual(self.remote.releases, [])
+        self.assertEqual(self.dispatched, [])
+        self.assertIn('Gate not dispatched: complete the validation decisions first.', self.lines)
+        self.assertTrue(any(line.startswith('Owner review for 9.8.7') for line in self.lines))
+
+    def test_a_complete_record_dispatches_the_gate_once_and_never_duplicates_it(self):
+        self.signed_and_finalized()
+        self.answers = [dict(status='missing', reason='no gate run')]
+        with mock.patch.object(release, 'owner_review', lambda facts, remote=None: ('review', True)):
+            self.preview()
+            self.preview()                                          # within the grace period: no second dispatch
+        self.assertEqual(len(self.dispatched), 1)
+        repository, inputs = self.dispatched[0]
+        self.assertEqual(repository, 'owner/repo')
+        self.assertEqual((inputs['route'], inputs['version'], inputs['stable_commit']), ('direct', VERSION, COMMIT))
+        self.assertEqual(inputs['request_approval'], 'true')
+        self.assertEqual(self.remote.releases, [])                  # a dispatch is never an approval
+
+    def test_no_dispatch_while_a_run_waits_is_approved_or_cannot_be_read(self):
+        self.signed_and_finalized()
+
+        def unreadable(version, facts):
+            facts['approvalError'] = 'listing unreadable'
+            return None
+        with mock.patch.object(release, 'owner_review', lambda facts, remote=None: ('review', True)):
+            for answer in (dict(status='pending', reason='waiting'), APPROVED):
+                self.answers = [answer]
+                self.preview()
+            self.verifiers = dict(gate=unreadable)
+            self.preview()
+        self.assertEqual(self.dispatched, [])
+        self.assertEqual(self.remote.releases, [])
+
+    def test_resume_never_publishes_or_dispatches_without_approved(self):
+        self.signed_and_finalized()
+        with mock.patch.object(release, 'default_dispatch', side_effect=AssertionError('dispatch')):
+            self.resume()
+        self.assertEqual(self.remote.releases, [])
+        release.command_resume(self.version, remote=self.remote, verifiers=self.verifiers, say=self.say,
+                               approved=True)
+        self.assertEqual(len(self.remote.releases), 1)
+        self.assertFalse(self.remote.releases[0]['draft'])
+
+    def test_resume_approved_without_a_fresh_approval_publishes_nothing(self):
+        self.signed_and_finalized()
+        self.answers = [dict(status='expired', reason='synthetic')]
+        release.command_resume(self.version, remote=self.remote, verifiers=self.verifiers, say=self.say,
+                               approved=True)
+        self.assertIn('--approved: no fresh protected approval of this candidate yet; nothing was published.',
+                      self.lines)
+        self.assertEqual(self.remote.releases, [])
 
 
 class HelperFormatTests(unittest.TestCase):

@@ -31,6 +31,7 @@ Known contradictions in the implementation are listed in section 9.
 - Temporary branches only when genuinely necessary. No unnecessary worktrees.
 - No evidence-only commits. Do not add commits that exist only to record a validation.
 - Published tags and release artifacts are immutable. Never modify a published release.
+- CI (`python-package.yml`, job `validate`, the context `protect-main` requires): every push to `main`, `develop` or `release/**` runs in its own concurrency group (its run id) and is never cancelled; pull requests into `develop` run too, and only a superseded pull request run is cancelled. Pull requests into `main` have no run of their own: their `validate` check is the push run of the head commit. No rule restricts the source branch; a head commit without such a push run has no check, so the merge stays blocked.
 
 ## 4. Entry points
 
@@ -47,10 +48,11 @@ All commands run from the repository root.
 | Unsigned stable build | `python -B build_tools/promote_release.py build --stable X.Y.Z --target T --unsigned` | No signing material. Compiles, attaches the installer, runs the artifact suite and writes unsigned evidence. Stops before signing. |
 | Signing automation | `python -B build_tools/sign_candidate.py prepare --run <run>` (build host), `sign --candidate <dir>` (signing machine, with confirmation), `finalize --run <run>` (build host) | Wraps `sign_release.py` and the existing finalization. Finalization accepts a later checkout only through the artifact-commit rule (ancestor, and only tooling, docs or tests differ). The key path comes only from the local `build_data/signing.local.json` or `DK_SIGNING_KEY`. See `docs/releases/README.md`. |
 | Offline signing (manual) | `python -B build_tools/sign_release.py <folder> --key <offline key file>` | The underlying signing step. The private key is never stored in the repository or on the build host. |
-| Direct stable publication | `build_tools/promote_release.py prepare / build --unsigned / finalize / check / publish --stable X.Y.Z` | `build --unsigned` and `finalize` take no record. `check` and `publish` take `--record`. Full digests bind the approval. See `docs/releases/README.md`. |
+| Release manager | `python -B build_tools/release.py status / prepare / build / sign / verify / validate / publish / resume <version>` | `status` is read-only. `publish` shows the owner review and requests the protected approval once; it never publishes. `publish --approved` publishes a stable with the fresh protected approval. `resume` never publishes; `resume --approved` continues an authorized publication. Beta: `publish --confirm <token>`. See section 7 and `docs/releases/README.md`. |
+| Direct stable publication | `build_tools/promote_release.py prepare / build --unsigned / finalize / check / publish --stable X.Y.Z` | `build --unsigned` and `finalize` take no record. `check` and `publish` take `--record`. `publish --confirm <token>` needs the same fresh protected approval as `release.py publish --approved` (section 7). |
 | Optional beta publication | `build_tools/promote_release.py build / check / publish --beta X.Y.Z-beta.N` | Same gates as direct. Not required for stable. |
 | Artifact tests | `python -B tests/run_python.py --suite artifacts --wotmod <path-to-WOTMOD>` | Explicit path. |
-| Build tests | `python -B tests/run_python.py --suite build` | About 555 tests. |
+| Build tests | `python -B tests/run_python.py --suite build` | About 810 tests. |
 | Runtime tests | `python -B tests/run_python.py --suite runtime` | About 787 tests. |
 
 **Compatibility aliases still accepted:** `--mode debug` (same as `dev`, WOTMOD only), `debug.cmd` and `release.cmd` (wrappers around `build_tools/run_build.cmd`), `--isolated-output` (accepted; every build already uses the run layout).
@@ -125,6 +127,37 @@ Other folders under `build/` are historical: `backups/`, `candidates/`, `diagnos
 **Approval bindings:** approvals bind the complete SHA-256 of the inventory and of the validation record. Abbreviated digests are display and lookup values only. Historical abbreviated titles (`0.1.7-beta.2`) are accepted for historical verification only.
 
 **Protected environment:** the approval environment `stable-release` must keep its required reviewers. Direct stable publication has no waiver.
+
+**Stable publication authorization (one policy, `promote_release.stable_authorization`).** Both `release.py publish --approved` and `promote_release.py publish --stable … --confirm <token>` publish a stable only with all of the following:
+
+- a `promotion-gate.yml` run of this repository, on `main`, from `workflow_dispatch`, whose run-name binds the direct route, the version, the artifact commit, the full `SHA256SUMS.txt` digest and the full record digest;
+- both gate jobs ("Validate promotion" and "Environment approval") succeeded exactly once;
+- the approval came from a required reviewer of `stable-release`;
+- the approval is under 7 days old.
+
+The age is measured from the start of the approval job. This is a documented proxy: the approvals API has no time, and GitHub starts that job only after the approval. The approval is read again immediately before the draft becomes public. Unreadable or ambiguous evidence refuses. The legacy token selects the bytes and never replaces the approval. A preview needs no approval and publishes nothing. An existing matching draft is reused, and a published release is never overwritten. Beta publication keeps its own gate (`find_gate`) and the token.
+
+**Change impact (`validation_record.change_impact`).** It compares the newest stable tag below the candidate that is a published, non-prerelease GitHub release with the candidate commit. A local or unpublished tag is never the base. Renames count both paths, deletions count, and unmatched paths are `unknown`.
+
+| Change | Category | Consequence |
+| --- | --- | --- |
+| Release manager, validation, K2 executor, tests | `release-tooling` | Runtime unaffected. These modules are never imported by a product builder; a test checks the import closure. |
+| CI and gate workflows | `release-security` | Runtime unaffected; negative tests required. |
+| Signing and publication tools, the updater signature module | `signing` | Product; targets updater rows; negative tests required. |
+| Installer, `licence`, updater | `updater` | Product; targets install, updater, uninstall and startup rows; negative tests required. |
+| Gameface; Flash/UI | `gameface`; `ui` | Product; targets their rows. |
+| Runtime, build tooling, native inputs, unknown paths | as named | Product; target every row. Native and unknown changes need current evidence for EU, NA, ASIA and CN. |
+| Docs; version-only edits | `docs`; `version` | No release required. |
+
+K2 is mandatory for every stable. The impact only adds notes; results stay `NOT TESTED`.
+
+The single evaluator relaxation: a production record needs no runtime-verified realm when all of the following hold:
+
+- the gate recomputed the impact, bound to the record's commit;
+- the impact shows only runtime-unaffected categories;
+- all four realms are `SOURCE VERIFIED` with the candidate digest.
+
+Everything else still applies, and an unknown impact relaxes nothing.
 
 **Direct stable and beta:** stable does not need a published beta. Beta publication is optional. A beta and a stable with different versions are distinct artifacts, and a signed beta is never renamed into a stable.
 

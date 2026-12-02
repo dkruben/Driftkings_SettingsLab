@@ -50,11 +50,25 @@ class PythonPackageWorkflowTests(unittest.TestCase):
     def test_triggers_target_only_the_permanent_branches_and_release_branches_for_beta(self):
         found = triggers(self.document)
         self.assertEqual(set(found['push']['branches']), {'main', 'develop', 'release/**'})
-        self.assertEqual(set(found['pull_request']['branches']), {'main', 'develop'})
+        # Pull requests into main carry the push run's `validate` check of their head (develop or release/**);
+        # a second `validate` from a pull_request run on the same commit is the duplicate this removes.
+        self.assertEqual(set(found['pull_request']['branches']), {'develop'})
         self.assertNotIn('master', str(found))
 
     def test_required_check_job_keeps_its_name(self):
         self.assertEqual(list(self.document['jobs']), ['validate'])
+        job = self.document['jobs']['validate']
+        # A renamed job would no longer satisfy the ruleset; a conditional job would report a skipped `validate`,
+        # which GitHub counts as passing for a required check.
+        self.assertNotIn('name', job)
+        self.assertNotIn('if', job)
+
+    def test_pull_requests_into_main_rely_on_push_validated_heads(self):
+        # No rule restricts the source branch; a head commit no push run validated has no `validate` check.
+        pushed = set(triggers(self.document)['push']['branches'])
+        self.assertIn('develop', pushed)
+        self.assertIn('release/**', pushed)
+        self.assertNotIn('main', triggers(self.document)['pull_request']['branches'])
 
     def test_essential_validation_is_kept(self):
         for needle in ('--suite runtime', '--suite build', 'validate_build_data.py', 'validate_locales.py',
@@ -67,8 +81,39 @@ class PythonPackageWorkflowTests(unittest.TestCase):
         self.assertNotIn('compiler.py', self.commands)
         self.assertNotIn('--suite artifacts', self.commands)
 
-    def test_concurrency_cancels_superseded_runs_of_the_same_ref(self):
-        self.assertTrue(self.document['concurrency']['cancel-in-progress'])
+    GROUP = ("${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.ref) || "
+             "format('ci-push-{0}', github.run_id) }}")
+    CANCEL = "${{ github.event_name == 'pull_request' }}"
+
+    @staticmethod
+    def model(event, ref, sha, run_id):
+        """The concurrency expressions above, evaluated as GitHub does: (group, cancel-in-progress).
+        GitHub gives every workflow run a unique run_id; a re-run attempt keeps it, being the same run."""
+        group = 'ci-pr-%s' % ref if event == 'pull_request' else 'ci-push-%s' % run_id
+        return group, event == 'pull_request'
+
+    def test_concurrency_expressions_are_the_modelled_ones(self):
+        self.assertEqual(self.document['concurrency']['group'], self.GROUP)
+        self.assertEqual(self.document['concurrency']['cancel-in-progress'], self.CANCEL)
+
+    def test_push_runs_are_never_cancelled_or_replaced(self):
+        main = self.model('push', 'refs/heads/main', 'a' * 40, 1)
+        develop = self.model('push', 'refs/heads/develop', 'a' * 40, 2)    # identical SHA on main and develop
+        first = self.model('push', 'refs/heads/main', 'a' * 40, 3)
+        second = self.model('push', 'refs/heads/main', 'b' * 40, 4)        # rapid consecutive pushes
+        again = self.model('push', 'refs/heads/main', 'a' * 40, 5)         # same branch and SHA processed again
+        release = self.model('push', 'refs/heads/release/1.2', 'a' * 40, 6)
+        runs = (main, develop, first, second, again, release)
+        self.assertEqual(len({group for group, _ in runs}), len(runs))
+        self.assertFalse(any(cancel for _, cancel in runs))
+
+    def test_only_superseded_pull_request_runs_into_develop_are_cancelled(self):
+        first = self.model('pull_request', 'refs/pull/7/merge', 'a' * 40, 1)
+        second = self.model('pull_request', 'refs/pull/7/merge', 'b' * 40, 2)
+        self.assertEqual(first[0], second[0])
+        self.assertTrue(second[1])
+        self.assertNotEqual(first[0], self.model('pull_request', 'refs/pull/8/merge', 'a' * 40, 3)[0])
+        self.assertNotEqual(first[0], self.model('push', 'refs/heads/develop', 'a' * 40, 1)[0])
 
     def test_node_syntax_check_is_covered_by_the_lint_step(self):
         self.assertNotIn('node --check', self.commands)
