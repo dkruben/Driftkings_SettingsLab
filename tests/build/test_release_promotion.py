@@ -469,12 +469,12 @@ class PublisherGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'GitHub query failed'):
             publisher.require_green_ci(REPOSITORY, APPROVED, broken)
 
-    def test_stable_assets_are_not_replaced_without_consent(self):
+    def test_published_stable_assets_are_never_replaced(self):
         require_stable_replacement_consent('beta', True, False)
-        require_stable_replacement_consent('stable', False, False)
-        require_stable_replacement_consent('stable', True, True)
-        with self.assertRaisesRegex(ValueError, '--replace-stable-assets'):
-            require_stable_replacement_consent('stable', True, False)
+        require_stable_replacement_consent('stable', False, False)          # a local rebuild stays possible
+        for consent in (False, True):                                       # the legacy flag no longer bypasses
+            with self.assertRaisesRegex(ValueError, 'immutable'):
+                require_stable_replacement_consent('stable', True, consent)
 
 
 class StableBuildCase(PreflightCase):

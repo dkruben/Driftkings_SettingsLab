@@ -185,9 +185,14 @@ class PipelineCase(unittest.TestCase):
 
     def _mark_published(self, release_):
         self.calls['publish'] += 1
+        interruption, self.interrupt_publish = getattr(self, 'interrupt_publish', None), None
+        if interruption == 'before':                               # the PATCH never reached GitHub
+            raise subprocess.CalledProcessError(1, ['gh', 'api', '-X', 'PATCH'])
         for item in self.remote.releases:
             if item['id'] == release_['id']:
                 item['draft'] = False
+        if interruption == 'after':                                # GitHub applied it, the reply was lost
+            raise subprocess.CalledProcessError(1, ['gh', 'api', '-X', 'PATCH'])
 
     def _run_publish(self, context, args):
         """Mirrors the draft and stable authorization steps of promote_release.run_publish. The authorization is read
@@ -539,7 +544,9 @@ class BetaCase(PipelineCase):
     """The beta route: build, sign and publish a beta. Beta-to-stable promotion is not a release-manager command."""
     version, channel = '9.8.7-beta.1', 'beta'
 
-    def test_beta_build_sign_verify_preview_and_confirmed_publication(self):
+    HANDOFF = 'publish_release.py build/releases/beta/9.8.7-beta.1 --approval docs/releases/9.8.7-beta.1-validation.md'
+
+    def test_beta_build_sign_verify_then_hand_off_publication(self):
         self.build()
         self.assertEqual(self.status()['nextKind'], 'sign-prepare')
         with self.assertRaisesRegex(release.ReleaseError, 'owner confirmation'):
@@ -552,12 +559,14 @@ class BetaCase(PipelineCase):
         self.assertEqual(promoted.parent.name, 'beta')
         self.assertTrue((promoted / 'release.json.sig').is_file())
         self.assertEqual(release.command_verify(self.version, say=self.say), 0)
-        self.publish()                                             # preview
-        self.assertEqual(self.remote.releases, [])
-        self.publish(confirm=self.token())
-        self.assertEqual(len(self.remote.releases), 1)
-        self.assertEqual(self.remote.releases[0]['tag_name'], 'v9.8.7-beta.1')
-        self.assertFalse(self.remote.releases[0]['draft'])
+        # promote_release.py --beta is the beta-to-stable route; a beta is published by publish_release.py.
+        self.assertEqual(self.status()['nextKind'], 'manual')
+        self.assertIn(self.HANDOFF, self.status()['next'])
+        self.publish()                                             # preview: the exact publication command
+        self.assertTrue(any(self.HANDOFF in line for line in self.lines))
+        with self.assertRaisesRegex(release.ReleaseError, 'does not publish betas'):
+            self.publish(confirm=self.token())
+        self.assertEqual((self.remote.releases, self.calls['preview']), ([], 0))   # promote_release never called
         self.assertEqual(self.calls['build'], 1)
 
     def test_beta_resume_stops_at_the_owner_boundaries(self):
@@ -566,19 +575,17 @@ class BetaCase(PipelineCase):
         self.resume(target=TARGET, confirm=self.phrase())
         self.assertTrue((self.promoted() / 'release.json.sig').is_file())
         self.assertEqual(self.remote.releases, [])
-        self.resume(target=TARGET, confirm=self.token())
-        self.assertEqual(len(self.remote.releases), 1)
+        self.resume(target=TARGET, confirm=self.token())          # the release manager never publishes a beta
+        self.assertEqual(self.remote.releases, [])
         self.assertEqual(self.calls['build'], 1)
 
-
-    def test_beta_refuses_approved_and_keeps_the_token(self):
+    def test_beta_refuses_approved_and_names_the_beta_publication(self):
         self.signed_and_finalized()
         with self.assertRaisesRegex(release.ReleaseError, '--approved applies to stable'):
             release.command_publish(self.version, remote=self.remote, verifiers=self.verifiers, say=self.say,
                                     approved=True)
         self.assertEqual(self.remote.create_calls, 0)
-        self.publish(confirm=self.token())                         # beta: the token publishes, as before
-        self.assertFalse(self.remote.releases[0]['draft'])
+        self.assertIn(self.HANDOFF, self.status()['next'])
 
 
 class AuthorizationFlowTests(PipelineCase):
@@ -600,6 +607,52 @@ class AuthorizationFlowTests(PipelineCase):
     def preview(self):
         return release.command_publish(self.version, remote=self.remote, verifiers=self.verifiers, say=self.say,
                                        dispatch=lambda *args: self.dispatched.append(args))
+
+    def test_complete_stable_path_from_preview_to_post_publication(self):
+        """prepare/build/sign/finalize -> owner review -> one approval request -> pending -> approved -> published."""
+        self.signed_and_finalized()                                 # build, owner phrase, signature, finalization
+        self.assertEqual(release.command_verify(self.version, say=self.say), 0)
+        self.answers = [dict(status='missing', reason='no gate run')]
+        self.assertEqual(self.status()['nextKind'], 'publish-preview')
+        with mock.patch.object(release, 'owner_review', lambda facts, remote=None: ('review', True)):
+            self.preview()                                          # owner review and the single approval request
+            self.answers = [dict(status='pending', reason='waiting for the reviewer')]
+            self.assertEqual(self.status()['nextKind'], 'manual')
+            self.preview()                                          # a waiting run: no second request
+        self.assertEqual(len(self.dispatched), 1)
+        self.assertEqual(self.remote.releases, [])
+        self.answers = [APPROVED]
+        self.assertEqual(self.status()['next'], 'publish %s --approved' % self.version)
+        self.approved_publish()
+        self.assertFalse(self.remote.releases[0]['draft'])
+        self.assertEqual(self.status()['next'], 'published; nothing to do')   # post-publication observation
+        self.approved_publish()                                     # already published: nothing is touched
+        self.assertEqual((self.remote.create_calls, self.calls['publish'], self.calls['build']), (1, 1, 1))
+
+    def test_an_interrupted_publication_request_resumes_on_the_same_draft(self):
+        self.signed_and_finalized()
+        self.interrupt_publish = 'before'
+        with self.assertRaises(release.ReleaseError):
+            self.approved_publish()
+        self.assertTrue(self.remote.releases[0]['draft'])           # still a draft, still recoverable
+        state = json.loads((self.state_dir / (self.version + '.json')).read_text(encoding='utf-8'))
+        self.assertEqual(state['operation']['stage'], 'publish-started')
+        self.assertIn('recovers the existing draft', self.status()['next'])
+        release.command_resume(self.version, remote=self.remote, verifiers=self.verifiers, say=self.say,
+                               approved=True)
+        self.assertFalse(self.remote.releases[0]['draft'])
+        self.assertEqual(self.remote.create_calls, 1)               # never a second draft
+
+    def test_a_publication_applied_despite_a_lost_reply_is_recognised_and_not_repeated(self):
+        self.signed_and_finalized()
+        self.interrupt_publish = 'after'
+        with self.assertRaises(release.ReleaseError):
+            self.approved_publish()
+        self.assertFalse(self.remote.releases[0]['draft'])
+        self.assertEqual(self.status()['next'], 'published; nothing to do')
+        release.command_resume(self.version, remote=self.remote, verifiers=self.verifiers, say=self.say,
+                               approved=True)
+        self.assertEqual((self.remote.create_calls, self.calls['publish']), (1, 1))
 
     def test_publish_approved_publishes_with_the_protected_approval_and_no_token(self):
         self.signed_and_finalized()

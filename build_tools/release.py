@@ -21,12 +21,13 @@
                                           promotion gate once (a dispatch is never an approval). --approved executes
                                           a stable publication authorized by a fresh stable-release environment
                                           approval of this exact candidate; the approval is checked again right
-                                          before the release is made public. Beta publication keeps --confirm TOKEN.
-                                          The legacy stable --confirm TOKEN still requires the same approval.
+                                          before the release is made public. The legacy stable --confirm TOKEN still
+                                          requires the same approval. A beta is not published here: status and
+                                          publish print the publish_release.py command that publishes it.
   resume  <version> [--target T] [--confirm X] [--approved]
                                           runs the next local step that needs no authorization (build, signing
                                           preparation, finalization) and reconciles drafts. It never publishes
-                                          unless --approved (stable) or the token (beta) is passed.
+                                          unless --approved (stable) is passed.
 
 The existing tools stay operational and remain the implementation: promote_release.py, sign_candidate.py,
 sign_release.py, publish_release.py. State under build/release_state is advisory: every decision is re-derived from
@@ -466,6 +467,22 @@ def stage_results(facts):
     return stages
 
 
+def beta_publication(facts):
+    """The beta (prerelease) publication command. promote_release.py --beta is the beta-to-stable route, so a beta
+    itself is published by publish_release.py: signed build, APPROVED record, clean checkout at the build commit,
+    green CI and an unused tag. It refuses stable releases."""
+    folder = Path(facts['folder'] or '.')
+    try:
+        folder = folder.relative_to(ROOT)
+    except ValueError:
+        pass
+    return ('beta publication (owner): python -B build_tools/publish_release.py %s --approval %s --publish --live '
+            '(from a clean checkout of the built commit %s, passing a copy of the approved record kept outside the '
+            'tracked tree; preview without --publish; add --prerelease-k2-pending only with the documented K2 '
+            'exception)' % (folder.as_posix(), Path(facts['recordPath'] or 'docs/releases/%s-validation.md'
+                                                    % facts['version']).as_posix(), (facts['commit'] or '-')[:12]))
+
+
 def next_step(facts):
     """(kind, text): the next operation. Kinds: done, manual, build, sign-prepare, sign, finalize, publish-preview,
     publish. Automatic kinds need no authorization; sign and publish need the printed phrase or token."""
@@ -499,6 +516,8 @@ def next_step(facts):
     if facts['decision'] != 'APPROVED':
         return 'manual', 'validation: owner approval of the record is required'
     stable = facts['channel'] == 'stable'
+    if not stable:
+        return 'manual', beta_publication(facts)
     if not (facts['approval'] and facts['approval'].get('status') == 'approved'):
         if stable:
             status = (facts['approval'] or {}).get('status', 'missing')
@@ -728,7 +747,14 @@ def _publish(facts, confirm, remote, persist, say, approved=False, check=None):
                            % next_step(facts)[1])
     stable = facts['channel'] == 'stable'
     if approved and not stable:
-        raise ReleaseError('--approved applies to stable releases; beta publication keeps --confirm <token>')
+        raise ReleaseError('--approved applies to stable releases; ' + beta_publication(facts))
+    if not stable:
+        # promote_release.run_publish --beta is the beta-to-stable route and always refuses a beta commit, so the
+        # release manager never calls it for a beta: it hands the publication to publish_release.py.
+        if confirm is not None:
+            raise ReleaseError('The release manager does not publish betas; ' + beta_publication(facts))
+        say(beta_publication(facts))
+        return False
     if confirm is not None and confirm != token:
         raise ReleaseError('--confirm must be exactly %s' % token)
     execute = approved or confirm is not None
@@ -1388,7 +1414,7 @@ def main(argv=None):
     sign.add_argument('--confirm', help='the phrase printed by sign')
     publish = commands.add_parser('publish', help='publication preview, or publication with --confirm')
     publish.add_argument('version')
-    publish.add_argument('--confirm', help='beta: <tag>@<inventory digest> printed by the preview')
+    publish.add_argument('--confirm', help='legacy stable token <tag>@<inventory digest>; still needs the fresh protected approval')
     publish.add_argument('--approved', action='store_true',
                          help='stable: publish with the fresh protected approval of this exact candidate')
     validate = commands.add_parser('validate', help='draft the validation record; approves nothing')
