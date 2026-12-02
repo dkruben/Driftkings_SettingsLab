@@ -10,12 +10,15 @@ function locate(source){const ast=acorn.parse(source,{ecmaVersion:'latest',sourc
  for(const value of Object.values(node))if(Array.isArray(value))value.forEach(walk);else if(value&&typeof value==='object')walk(value);
  }walk(ast);if(hits.length!==1)throw Error('BattleInfo anchor count: '+hits.length);return hits[0];}
 function transform(raw,manifest,{verifyOutput=true}={}){
- if(manifest.schema_version!==1||!((manifest.realm==='CT'&&manifest.client_build==='995')||(manifest.realm==='NA'&&(manifest.client_build==='999'||manifest.client_build==='1010')))||manifest.runtime_normalization!=='lf'||manifest.resource!=='gui/gameface/_dist/production/mono/post_battle/random/bundle.js')throw Error('Unsupported BattleInfo manifest');
+ const updatedBundle=manifest.realm==='EU'&&manifest.client_build==='1011'&&manifest.game_version==='2.4.2.1';
+ if(manifest.schema_version!==1||!(updatedBundle||(manifest.realm==='CT'&&manifest.client_build==='995')||(manifest.realm==='NA'&&(manifest.client_build==='999'||manifest.client_build==='1010')))||manifest.runtime_normalization!=='lf'||manifest.resource!=='gui/gameface/_dist/production/mono/post_battle/random/bundle.js')throw Error('Unsupported BattleInfo manifest');
  const source=Buffer.isBuffer(raw)?raw.toString('utf8'):raw;
  if(source.includes(MARK)||source.includes('__dkBattleInfoZone'))throw Error('BattleInfo already applied or collision');
  if(sha(Buffer.from(source))!==manifest.source_sha256)throw Error('Unsupported BattleInfo source hash');
  if(manifest.parser_version!==acorn.version)throw Error('Unsupported AST parser version');
- const anchor=locate(source),react=source.match(/var ([\w$]+)=e\(\$\(\)\),[^;]*"BattleInfo_/),point='var $f=';
+ const anchor=locate(source);
+ const react=source.match(updatedBundle ? /var ([\w$]+)=e\(X\(\)\),[^;]*"BattleInfo_/ : /var ([\w$]+)=e\(\$\(\)\),[^;]*"BattleInfo_/);
+ const point=updatedBundle ? 'var Gf=' : 'var $f=';
  if(!react||source.split(point).length!==2)throw Error('Unsupported BattleInfo context');
  const runtime=manifest.runtime_inputs.map(input=>{const file=path.resolve(ROOT,input.path);if(!file.startsWith(ROOT+path.sep))throw Error('Invalid runtime path');const text=fs.readFileSync(file,'utf8').replace(/\r\n/g,'\n');if(sha(Buffer.from(text))!==input.sha256)throw Error('Runtime input hash mismatch: '+input.path);if(input.mode==='isolated_flash_text')return 'function __dkCreateFlashText(document){const window={};'+text+';return window.DriftkingsFlashText;}';return text.replace(/^import .*?;\r?\n/gm,'').replace(/^export /gm,'');}).join('\n');
  const inserted=MARK+'var __dkBattleInfoZone=(()=>{'+runtime+';return createBattleInfoZone('+react[1]+',[{id:"driftkings.results.efficiency",load:()=>import("'+manifest.entrypoint+'") }],undefined,__dkCreateFlashText);})();';

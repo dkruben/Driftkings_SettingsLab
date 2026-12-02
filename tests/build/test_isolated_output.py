@@ -200,7 +200,8 @@ class IsolatedOutputTests(unittest.TestCase):
                 path = root / relative; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(b'protected')
                 protected[path] = path.read_bytes()
             config = {'package': {'release_root':'build/releases','debug_root':'build/debug'},
-                      'game':{'version':'2.4.2.0'}, 'python':{'archive_root':'res/scripts/client'},
+                      'game':{'version':'2.4.2.1'}, 'reference':{'ct_game_version':'2.4.2.0'},
+                      'python':{'archive_root':'res/scripts/client'},
                       'generators':{}}
             plan = {k:[] for k in ('components','python','assets','defaults','dependencies')}
             args = c.argument_parser().parse_args(['--mode', mode, '--channel', channel] +

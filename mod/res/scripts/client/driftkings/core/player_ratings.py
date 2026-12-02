@@ -452,6 +452,7 @@ class Statistics(object):
 
     def __init__(self):
         self.playersInfo = {}
+        self._wnxSnapshots = {}
         self._consumers = set()
         self.statsCache = {}
         self.cacheTimestamp = {}
@@ -651,6 +652,7 @@ class Statistics(object):
                 self.applyPlayer(vehicleID, value, dbID, dataInfo, dataTanks, hasStats, pColorScheme)
             except Exception as error:
                 self.playersInfo.pop(dbID, None)
+                self._wnxSnapshots.pop(dbID, None)
                 LOG.warning(('Could not apply statistics for {}: {}').format(dbID, error))
             dataInfo.pop(dbID, None); dataTanks.pop(dbID, None)
             if default_timer() - started >= APPLY_BUDGET:
@@ -666,6 +668,7 @@ class Statistics(object):
     def applyPlayer(self, vehicleID, value, dbID, dataInfo, dataTanks, hasStats, pColorScheme):
         settings = settings_service.getComponentDict(config)
         playerInfo = self.playersInfo[dbID] = {}
+        self._wnxSnapshots.pop(dbID, None)
         team = self.sessionProvider.getCtx().getPlayerGuiProps(vehicleID, value['team']).name().replace('ally', 'teammate')
         playerInfo['name'] = value['name']
         playerInfo['team'] = value['team']
@@ -731,14 +734,26 @@ class Statistics(object):
                             playerInfo['spg_battles'] += tank['statistics']['battles']
                         playerInfo['t_winrate'] = int(round(tank['statistics']['wins'] * 100.0 / tank['statistics']['battles'], 0))
                 playerInfo['wn8'] = self.wn8(dataTanks[dbID], winrate, avgDmg, avgFrags, avgSpot, avgDef)
-                from driftkings.core.wnx import account_from_tanks
-                playerInfo['wnx'] = account_from_tanks(dataTanks[dbID], battles)
+                from driftkings.core.wnx import account_from_tanks, reference_revision
+                tanks = dataTanks[dbID]
+                playerInfo['wnx'] = account_from_tanks(tanks, battles)
+                self._wnxSnapshots[dbID] = (reference_revision(), tanks, battles)
                 playerInfo['xwn8'] = g_calRating.xwn8(playerInfo['wn8'])
                 playerInfo['eff'] = g_calRating.eff(avgDmg, avgDef, avgCap, avgSpot, playerInfo['level'], avgFrags)
                 playerInfo['xeff'] = g_calRating.xeff(playerInfo['eff'])
 
     def getPlayersInfo(self, accountDBID):
-        return self.playersInfo.get(str(accountDBID), None)
+        dbID = str(accountDBID)
+        info = self.playersInfo.get(dbID)
+        snapshot = self._wnxSnapshots.get(dbID)
+        if info is not None and snapshot is not None:
+            from driftkings.core.wnx import account_from_tanks, reference_revision
+            revision, tanks, battles = snapshot
+            current = reference_revision()
+            if revision != current:
+                info['wnx'] = account_from_tanks(tanks, battles)
+                self._wnxSnapshots[dbID] = (current, tanks, battles)
+        return info
 
     @staticmethod
     def wn8(dossier, winrate, avgDmg, avgFrags, avgSpot, avgDef):
@@ -893,6 +908,7 @@ class Statistics(object):
         self._deferredInfo.clear()
         self._deferredTanks.clear()
         self.playersInfo = {}
+        self._wnxSnapshots.clear()
         self._appliedCache.clear()
         try:
             self.pruneCache()

@@ -165,6 +165,12 @@
     }
   },
   "approved_revisions": {
+    "mod/res/scripts/client/driftkings/lobby/vehicle_carousel.py": {
+      "baselines": ["native_crew"],
+      "historical_sha256": "1b336a2493122aaa3eccf9adf83ec4f4bf0bb70a14badff6ab0cde85b136f094",
+      "approved_sha256": "c9325cdb9c181739bc270a3207bae0da8e2ec242463e06b61900d693f9985334",
+      "reason": "Statistics modernization Phase 1 adds WNX-only refresh to memoized carousel values. Owner-approved isort correction: the wnx import lines are reordered for isort 9.0.2 (ASSISTANCE_POLICY and FORMULA_ID split into their own statements); imported names and code are unchanged. Previous approved_sha256: e5e7bd923ecbe7f11daf67d9ebc10715a8896b1f341b4b396f9aecf989d444ef."
+    },
     "mod/res/gui/gameface/mods/driftkings/shared/marks_panel.js": {
       "baselines": [
         "native_clock"

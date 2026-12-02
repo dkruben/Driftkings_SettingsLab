@@ -404,7 +404,7 @@ def check_client(root, config, tools):
 
 
 def check_ct_reference(config, tools, identity):
-    public = config['game']['version']
+    public = config['reference']['ct_game_version']
     realm, build, revision = (identity[key] for key in ('realm', 'build', 'revision'))
     reference_root = Path(tools['reference_root'])
     name = (reference_root / '.version_name').read_text(encoding='utf-8-sig').strip()
@@ -702,6 +702,7 @@ def _build(args, stack):
     target = resolve_target(root, config, tools, args.target, args.mode, args.expect_realm)
     identity, profile = target['identity'], target['profile']
     realm = identity['realm']
+    game_version = config['game']['version'] if profile else config['reference']['ct_game_version']
     runtime_realms = sorted(profile['realm_evidence']) if profile else [realm]
     plan = build_plan(root, check_component_list=False, game_root=tools['game_root'], check_defaults=False)
     # Only frozen release candidates have a canonical location; development output stays in its run.
@@ -736,7 +737,7 @@ def _build(args, stack):
     logs = record / 'logs'
     report = dict(schema=1, status='running', run_id=stamp, mode=args.mode, version=version,
                   source_version=source_version, channel=channel, publishable=False,
-                  gameVersion=config['game']['version'], target=target['name'], realm=realm,
+                  gameVersion=game_version, target=target['name'], realm=realm,
                   source_client=identity, runtime_realms=runtime_realms,
                   reference_hashes=target['reference_hashes'], tools=tools, git=build_git,
                   workspace=str(work), output=str(out), evidence=str(record), logs=str(logs),
@@ -764,7 +765,7 @@ def _build(args, stack):
         verify_package(package, entries, version, release['package_id'])
         expected_defaults, selector, _ = assemble_defaults(root)
         verification = dict(action='verify', package=str(package), version=version, channel=channel,
-                            game_version=config['game']['version'], components=components,
+                            game_version=game_version, components=components,
                             defaults=expected_defaults, selector=selector)
         release_manifest = None
         if not development:

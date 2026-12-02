@@ -1,11 +1,21 @@
 # -*- coding: utf-8 -*-
 """WNX formula and expected values supplied by the statistics cache."""
+from datetime import datetime
+import hashlib
+import json
 import math
-import re
+import struct
 
+from driftkings.common.utils.compat import integer_types, number_types, string_types
 from driftkings.common.utils.numbers import nonnegative_number as number
 
+SOURCE_URL = 'https://api.tomato.gg/api/wnx/wnx-expected-values.json'
+FORMULA_ID = 'tomato-wnx-750-200-50-v1'
+ASSISTANCE_POLICY = 'radio-track-stun-sum-v1'
+FIELDS = ('damage', 'frags', 'spots', 'assist')
 _expected = {}
+_identity = None
+_revision = 0
 
 
 def valid_reference(document):
@@ -21,34 +31,70 @@ def valid_reference(document):
     return True
 
 
-def parse_reference_page(body, minimum=500):
-    """Extract only numeric expected-value records from the public page, never execute JS."""
-    text = body.decode('utf-8-sig')
-    records = {}
-    for block in re.findall(r'\{tank_id:\d+,[^{}]*?expected_assistance:[^{}]*?\}', text):
-        values = {}
-        for dest, key in (('id', 'tank_id'), ('damage', 'expected_damage'), ('frags', 'expected_frags'),
-                          ('spots', 'expected_spots'), ('assist', 'expected_assistance')):
-            match = re.search(r'\b' + key + r':(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)', block, re.I)
-            if match is None:
-                break
-            values[dest] = float(match.group(1))
-        if len(values) == 5:
-            ident = str(int(values.pop('id')))
-            if ident in records and records[ident] != values:
-                raise ValueError('Conflicting WNX records')
-            records[ident] = values
-    document = {'source': 'https://tomato.gg/wnx', 'data': records}
-    if len(records) < minimum or not valid_reference(document):
-        raise ValueError('Incomplete or changed WNX reference page')
-    return document
+def calculation_hash(data):
+    """Hash sorted decimal IDs and four IEEE-754 binary64 values per row."""
+    digest = hashlib.sha256()
+    for ident in sorted(data, key=lambda key: (int(key), key)):
+        digest.update((str(ident) + ':').encode('ascii'))
+        values = [number(data[ident][field]) or 0.0 for field in FIELDS]
+        digest.update(struct.pack('>4d', *values))
+    return digest.hexdigest()
+
+
+def normalize_reference(body, headers=None, minimum=500):
+    response = json.loads(body.decode('utf-8-sig'))
+    meta = response.get('meta') if isinstance(response, dict) else None
+    if not isinstance(meta, dict) or meta.get('status') != 'good' or not (
+            isinstance(meta.get('updated'), string_types) and meta['updated']):
+        raise ValueError('Invalid WNX response metadata')
+    rows = response.get('data')
+    if not isinstance(rows, list) or len(rows) < minimum:
+        raise ValueError('Incomplete WNX dataset')
+
+    data, fallbacks = {}, []
+    publisher_fields = ('expected_damage', 'expected_frags', 'expected_spots', 'expected_assistance')
+    for row in rows:
+        ident = row.get('tank_id') if isinstance(row, dict) else None
+        if isinstance(ident, bool) or not isinstance(ident, integer_types) or ident <= 0 or str(ident) in data:
+            raise ValueError('Invalid or duplicate WNX vehicle ID')
+        values = [row.get(field) for field in publisher_fields]
+        if not all(isinstance(value, number_types) and number(value) is not None for value in values):
+            raise ValueError('Invalid WNX expected value')
+        if min(values[:3]) <= 0 or not isinstance(row.get('is_fallback'), bool):
+            raise ValueError('Invalid WNX denominator or fallback flag')
+        data[str(ident)] = dict(zip(FIELDS, map(float, values)))
+        if row['is_fallback']:
+            fallbacks.append(ident)
+
+    metadata = dict(schema_version=1, source_url=SOURCE_URL,
+                    publisher_response_timestamp=meta['updated'],
+                    retrieved_at=datetime.utcnow().isoformat() + 'Z',
+                    raw_sha256=hashlib.sha256(body).hexdigest(),
+                    calculation_sha256=calculation_hash(data),
+                    formula_id=FORMULA_ID, assistance_policy=ASSISTANCE_POLICY,
+                    assistance_policy_verified=False, fallback_vehicle_ids=sorted(fallbacks))
+    for field, header in (('etag', 'ETag'), ('last_modified', 'Last-Modified')):
+        value = headers.get(header) if headers is not None else None
+        if value:
+            metadata[field] = value
+    return {'source': SOURCE_URL, 'data': data, 'metadata': metadata}
 
 
 def set_reference(document):
-    global _expected
+    global _expected, _identity, _revision
     if not valid_reference(document):
         raise ValueError('Invalid WNX expected values')
-    _expected = document['data']
+    data = document['data']
+    identity = (calculation_hash(data), FORMULA_ID, ASSISTANCE_POLICY)
+    if identity != _identity:
+        _expected = dict((ident, dict((field, number(row[field])) for field in FIELDS))
+                         for ident, row in data.items())
+        _identity = identity
+        _revision += 1
+
+
+def reference_revision():
+    return _revision
 
 
 def calculate(damage, frags, spots, assistance, expected, overall=False):

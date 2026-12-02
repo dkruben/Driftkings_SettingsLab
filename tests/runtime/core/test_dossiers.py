@@ -32,11 +32,14 @@ class DossierTests(RuntimeTest):
 
     def test_assistance_averages_and_wnx_total(self):
         calls = []
-        stats = module(getBattlesCountVer2=lambda: 10, getDamageAssistedTrack=lambda: 1000,
+        stats = module(getBattlesCount=lambda: 10, getBattlesCountVer2=lambda: 10, getDamageAssistedTrack=lambda: 1000,
                        getDamageAssistedRadio=lambda: 2000, getDamageAssistedStun=lambda: 500,
                        getAvgDamageAssistedStun=lambda: 50.0,
                        _getAvgValue=lambda total, part: calls.append(part) or part() / float(total()))
         self.assertEqual(self.api.average_assists(stats), (100.0, 200.0, 50.0))
         self.assertEqual(self.api.wnx_assistance(stats), 350.0)
+        stats.getBattlesCount = lambda: 12
+        self.assertIsNone(self.api.wnx_assistance(stats))
+        stats.getBattlesCount = lambda: 10
         stats.getDamageAssistedStun = lambda: None
         self.assertIsNone(self.api.wnx_assistance(stats))

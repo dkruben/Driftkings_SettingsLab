@@ -135,7 +135,7 @@ class HangarMarksTests(RuntimeTest):
         result = data.collect()
         self.assertIsNone(result['wnx'])
         self.assertEqual((result['damageRating'], result['earnedMarks']), (65.0, 1))
-        stats.getBattlesCountVer2 = lambda: 0
+        stats.getBattlesCountVer2 = lambda: 80
         wnx.set_reference({'data': {'1': reference}})
         self.assertIsNone(data.collect()['wnx'])
 

@@ -19,7 +19,9 @@ from driftkings.core import carousel as layout
 from driftkings.core.carousel_assets import CarouselImages, normalize_icon_paths
 from driftkings.core.carousel_options import STAT_SORT_KEYS
 from driftkings.core.carousel_tiers import battle_tiers
+from driftkings.core.wnx import ASSISTANCE_POLICY
 from driftkings.core.wnx import calculate as calculate_wnx
+from driftkings.core.wnx import FORMULA_ID
 from driftkings.core.wnx import get_expected as get_wnx_expected
 from driftkings.gameface.lobby.vehicle_carousel import (CarouselController, get_view_config, install_carousel_layout,
                                                         install_gameface, restore_carousel_layout)
@@ -120,11 +122,19 @@ def collect(vehicle):
     values['mastery'] = mastery_rank(dossier)
     values['wn8effd'] = ratio(values['avgDamage'], values['wn8expd'])
     values.update(ratings(values, expected, vehicle.level))
-    values['wnx'] = calculate_wnx(values['avgDamage'], values['avgFrags'], values['avgSpotted'],
-                                  wnx_assistance(stats), get_wnx_expected(vehicle.intCD)) if battles else None
-    if values['wnx'] is not None:
-        values['wnx'] = int(math.floor(values['wnx'] + .5))
+    values['_wnx_assistance'] = wnx_assistance(stats) if battles else None
+    update_wnx(values, vehicle.intCD)
     return values
+
+
+def update_wnx(values, vehicle_id):
+    expected = get_wnx_expected(vehicle_id)
+    identity = (expected, FORMULA_ID, ASSISTANCE_POLICY)
+    if values.get('_wnx_identity') != identity:
+        value = calculate_wnx(values.get('avgDamage'), values.get('avgFrags'), values.get('avgSpotted'),
+                              values.get('_wnx_assistance'), expected)
+        values['wnx'] = int(math.floor(value + .5)) if value is not None else None
+        values['_wnx_identity'] = identity
 
 
 def render_macro(template, values):
@@ -214,6 +224,7 @@ class CarouselData(object):
             try:
                 if cd not in self.cache:
                     self.cache[cd] = collect(vehicle)
+                update_wnx(self.cache[cd], cd)
                 values = dict(self.cache[cd],
                               selected=bool(g_currentVehicle.isPresent() and g_currentVehicle.intCD == cd))
                 result['vehicles'][str(cd)] = dict((mode,

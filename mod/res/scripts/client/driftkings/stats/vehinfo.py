@@ -4,13 +4,20 @@ Vehicle information and statistics module for Driftkings.
 Handles loading, processing and calculation of various tank statistics.
 """
 from contextlib import closing
+from email.utils import mktime_tz, parsedate_tz
 import errno
+import hashlib
 import json
 import math
 import os
 import threading
 import time
 import urllib2
+
+try:
+    from urlparse import urlsplit
+except ImportError:
+    from urllib.parse import urlsplit
 
 from driftkings.logger import get_logger
 
@@ -23,12 +30,13 @@ from items import vehicles
 import nations
 import ResMgr
 
-from driftkings.common.utils.compat import integer_types
+from driftkings.common.utils.compat import integer_types, string_types
 from driftkings.common.utils.filesystem import atomicWrite, recover_file
 from driftkings.core.cache import cache_directory
 from driftkings.core.callbacks import callback
-from driftkings.core.wnx import parse_reference_page
+from driftkings.core.wnx import calculation_hash, normalize_reference, reference_revision
 from driftkings.core.wnx import set_reference as set_wnx_reference
+from driftkings.core.wnx import SOURCE_URL
 from driftkings.core.wnx import valid_reference as valid_wnx
 
 LOG = get_logger('Driftkings.Stats')
@@ -87,7 +95,10 @@ URL_WN8 = HOST + 'wn8-data-exp/json/%s/wn8exp.json' % _FLAVOR
 URL_XTE = HOST + 'xte.json'
 URL_XTDB = HOST + 'xtdb.json'
 URL_RATING_SCALE = HOST + 'xvmscales-%s.json' % _FLAVOR
-URL_WNX = 'https://tomato.gg/wnx'
+URL_WNX = SOURCE_URL
+# Publisher approval for distributed refresh is pending. Legacy WNX caches still load.
+WNX_AUTOMATIC_REFRESH = False
+HTTPS_HOSTS = frozenset(('static.modxvm.com', 'api.tomato.gg'))
 MAX_DOWNLOAD = 16 * 1024 * 1024
 READ_CHUNK = 64 * 1024
 SOCKET_TIMEOUT = 10
@@ -97,6 +108,70 @@ RETRY_INTERVAL = 30 * 60
 HANGAR_CHECK_INTERVAL = 30.0
 VEHICLE_TYPE_XML_PATH = 'scripts/item_defs/vehicles/'
 VEHICLE_CLASS_TAGS = frozenset(('lightTank', 'mediumTank', 'heavyTank', 'SPG', 'AT-SPG'))
+
+
+def statistics_host(url):
+    parts = urlsplit(url)
+    if parts.scheme != 'https' or parts.netloc.lower() not in HTTPS_HOSTS:
+        raise ValueError('Unapproved statistics URL')
+    return parts.netloc.lower()
+
+
+class StatisticsRedirects(urllib2.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            if statistics_host(newurl) != statistics_host(req.get_full_url()):
+                raise ValueError('Cross-origin statistics redirect')
+        except ValueError:
+            if fp is not None:
+                fp.close()
+            raise
+        return urllib2.HTTPRedirectHandler.redirect_request(self, req, fp, code, msg, headers, newurl)
+
+
+def verified_opener():
+    import ssl
+    context = ssl.create_default_context()
+    if context.verify_mode != ssl.CERT_REQUIRED or not context.check_hostname or not context.get_ca_certs():
+        raise ValueError('Verified statistics TLS unavailable')
+    return urllib2.build_opener(urllib2.ProxyHandler({}), StatisticsRedirects(),
+                                urllib2.HTTPSHandler(context=context))
+
+
+def retry_after(headers):
+    value = headers.get('Retry-After') if headers is not None else None
+    if not value:
+        return 0
+    try:
+        if value.strip().isdigit():
+            return time.time() + min(int(value), 9999999999)
+        parsed = parsedate_tz(value)
+        return mktime_tz(parsed) if parsed else 0
+    except (ValueError, TypeError, OverflowError):
+        return 0
+
+
+def wnx_validators(path):
+    try:
+        with open(path, 'rb') as stream:
+            body = stream.read(MAX_DOWNLOAD + 1)
+        if len(body) > MAX_DOWNLOAD:
+            return {}, None
+        document = json.loads(body.decode('utf-8-sig'))
+        if not valid_wnx(document):
+            return {}, None
+        metadata = document.get('metadata')
+        if not isinstance(metadata, dict) or metadata.get('source_url') != URL_WNX:
+            return {}, None
+        if metadata.get('calculation_sha256') != calculation_hash(document['data']):
+            return {}, None
+        validators = dict((header, metadata[key]) for key, header in (
+            ('etag', 'If-None-Match'), ('last_modified', 'If-Modified-Since'))
+            if isinstance(metadata.get(key), string_types) and metadata[key]
+            and '\r' not in metadata[key] and '\n' not in metadata[key])
+        return validators, hashlib.sha256(body).hexdigest()
+    except (IOError, OSError, ValueError):
+        return {}, None
 
 
 UNKNOWN_VEHICLE_DATA = {
@@ -191,16 +266,30 @@ class ScaleValues(object):
         return RATING_SCALE_LABELS[min(100, max(1, int(x))) - 1] if x > 0 else 0.0
 
     @staticmethod
-    def download(url, deadline=DOWNLOAD_DEADLINE):
-        """Bounded body read: size cap and total deadline, independent of per-read socket timeouts."""
-        limit = time.time() + deadline
+    def download(url, deadline=DOWNLOAD_DEADLINE, headers=None):
+        """Check total budget between blocking calls; socket timeout bounds inactivity."""
+        statistics_host(url)
+        clock = getattr(time, 'monotonic', getattr(time, 'clock', time.time))
+        limit = clock() + deadline
         chunks, total = [], 0
-        with closing(urllib2.urlopen(url, timeout=SOCKET_TIMEOUT)) as response:
+        request = urllib2.Request(url)
+        for key, value in (headers or {}).items():
+            request.add_unredirected_header(key, value)
+        response = verified_opener().open(request, timeout=min(SOCKET_TIMEOUT, deadline))
+        with closing(response):
+            if response.getcode() != 200:
+                raise IOError('Unexpected statistics response status')
+            response_headers = response.info()
+            length = response_headers.get('Content-Length')
+            if length is not None:
+                if not length.isdigit() or int(length) > MAX_DOWNLOAD:
+                    raise IOError('Invalid statistics Content-Length')
+                length = int(length)
             while True:
-                if time.time() > limit:
+                if clock() >= limit:
                     raise IOError('download deadline exceeded')
-                chunk = response.read(READ_CHUNK)
-                if time.time() > limit:
+                chunk = response.read(min(READ_CHUNK, MAX_DOWNLOAD - total + 1))
+                if clock() >= limit:
                     raise IOError('download deadline exceeded')
                 if not chunk:
                     break
@@ -208,15 +297,19 @@ class ScaleValues(object):
                 if total > MAX_DOWNLOAD:
                     raise IOError('download exceeds %d bytes' % MAX_DOWNLOAD)
                 chunks.append(chunk)
-        return b''.join(chunks)
+            if length is not None and total != length:
+                raise IOError('Incomplete statistics response')
+            return b''.join(chunks), response_headers
 
     @staticmethod
-    def loadJsonData(url, local_path, validate=None):
-        """Keep the last valid cache if a download or publication fails. Safe to call off the client thread."""
+    def loadJsonData(url, local_path, validate=None, report_retry=None):
+        """Keep the last valid cache if a download or publication fails."""
+        validators, cache_hash = wnx_validators(local_path) if url == URL_WNX else ({}, None)
         try:
-            data = ScaleValues.download(url)
+            data, headers = ScaleValues.download(url, headers=validators)
+            LOG.info('Verified statistics HTTPS response: %s, %d bytes', url, len(data))
             if url == URL_WNX:
-                document = parse_reference_page(data)
+                document = normalize_reference(data, headers)
                 data = json.dumps(document).encode('utf-8')
             else:
                 document = json.loads(data.decode('utf-8-sig'))
@@ -225,14 +318,22 @@ class ScaleValues(object):
             if validate is not None and not validate(document):
                 raise ValueError('Unexpected document structure')
             atomicWrite(local_path, data)
+            LOG.info('Validated and published statistics cache: %s', os.path.basename(local_path))
             return True
+        except urllib2.HTTPError as error:
+            with closing(error):
+                if (error.code == 304 and error.geturl() == url and validators
+                        and wnx_validators(local_path) == (validators, cache_hash)):
+                    LOG.info('Statistics cache confirmed by HTTP 304: %s', os.path.basename(local_path))
+                    return True
+                if report_retry is not None:
+                    report_retry(retry_after(error.hdrs))
+                LOG.warning('Could not update statistics cache %s: HTTP %s', local_path, error.code)
         except (IOError, OSError, ValueError) as error:
             LOG.warning('Could not update statistics cache %s from %s: %s', local_path, url, error)
-            return False
         except Exception:
-            # httplib.HTTPException (IncompleteRead, BadStatusLine...) is not an IOError in Python 2.7.
             LOG.exception('Unexpected failure updating statistics cache %s from %s', local_path, url)
-            return False
+        return False
 
     def _readCache(self, filename):
         path = os.path.join(self.config_path, filename)
@@ -258,8 +359,16 @@ class ScaleValues(object):
         """Worker thread body: refresh every cache file, return the names that changed."""
         updated = []
         for filename, url, validate in self._downloadSources or self.SOURCES:
-            success = self.loadJsonData(url, os.path.join(self.config_path, filename), validate)
-            self._updates.put((filename, success, time.time()))
+            if url == URL_WNX and not WNX_AUTOMATIC_REFRESH:
+                continue
+            retry = []
+            success = False
+            try:
+                success = self.loadJsonData(url, os.path.join(self.config_path, filename), validate, retry.append)
+            except Exception:
+                LOG.exception('Statistics download failed for %s', filename)
+            finally:
+                self._updates.put((filename, success, time.time(), max(retry or [0])))
             if success:
                 updated.append(filename)
         return updated
@@ -271,6 +380,7 @@ class ScaleValues(object):
             LOG.exception('Statistics download worker failed')
         finally:
             self._downloading = False
+            LOG.info('Statistics refresh worker completed')
 
     def _startDownloads(self):
         if (self._downloading or not self._updates.empty() or not self._inHangar()
@@ -279,11 +389,13 @@ class ScaleValues(object):
         now = time.time()
         due = []
         for source in self.SOURCES:
-            name = source[0]
+            name, url, _ = source
+            if url == URL_WNX and not WNX_AUTOMATIC_REFRESH:
+                continue
             state = self._refreshState.get(name, {})
             success = state.get('success', 0)
             retry = state.get('retry', 0)
-            if retry > now and retry <= now + RETRY_INTERVAL:
+            if state.get('retry_after', 0) > now or now < retry <= now + RETRY_INTERVAL:
                 continue
             if (name in self._invalidCaches or not os.path.isfile(os.path.join(self.config_path, name))
                     or success <= 0 or success > now or now - success >= UPDATE_INTERVAL):
@@ -294,15 +406,16 @@ class ScaleValues(object):
         # all tables after a single hangar check. Workers never access game objects.
         self._downloadSources = due[:1]
         self._downloading = True
-        worker = threading.Thread(target=self._runDownloads, name='Driftkings.StatsDownload')
-        worker.daemon = True
         try:
+            worker = threading.Thread(target=self._runDownloads, name='Driftkings.StatsDownload')
+            worker.daemon = True
+            LOG.info('Dispatching statistics refresh: %s', due[0][0])
             worker.start()
         except Exception:
             self._downloading = False
             self._refreshState.setdefault(due[0][0], {})['retry'] = time.time() + RETRY_INTERVAL
             self._saveRefreshState()
-            LOG.exception('Could not start statistics download worker')
+            LOG.exception('Could not start statistics download worker; retry scheduled for %s', due[0][0])
             return
         callback(0.5, self._pollDownloads)
 
@@ -313,21 +426,27 @@ class ScaleValues(object):
             return
         while True:
             try:
-                filename, success, finished = self._updates.get_nowait()
+                filename, success, finished, retry_at = self._updates.get_nowait()
             except Empty:
                 break
             state = self._refreshState.setdefault(filename, {})
             if success:
-                state.update(success=finished, retry=0)
-                self.APPLY[filename](self)
+                state.update(success=finished, retry=0, retry_after=0)
                 self._invalidCaches.discard(filename)
+                self.APPLY[filename](self)
+                if filename not in self._invalidCaches:
+                    LOG.info('Applied statistics cache: %s', filename)
             else:
-                state['retry'] = finished + RETRY_INTERVAL
+                state.update(retry=finished + RETRY_INTERVAL, retry_after=retry_at)
+                LOG.info('Statistics refresh retry scheduled: %s, delay %.0fs', filename,
+                         max(RETRY_INTERVAL, retry_at - finished))
             self._saveRefreshState()
         if self._downloading or not self._updates.empty():
             callback(0.5, self._pollDownloads)
 
     def _loadAll(self):
+        if not WNX_AUTOMATIC_REFRESH:
+            LOG.info('WNX expected values mode: cache-only')
         self._loadRefreshState()
         for filename, url, validate in self.SOURCES:
             self.APPLY[filename](self)
@@ -354,7 +473,7 @@ class ScaleValues(object):
         for filename, url, validate in self.SOURCES:
             entry = data.get(filename)
             if isinstance(entry, dict) and all(
-                    finite_number(entry.get(key, 0)) and entry.get(key, 0) >= 0 for key in ('success', 'retry')):
+                    finite_number(entry.get(key, 0)) and entry.get(key, 0) >= 0 for key in ('success', 'retry', 'retry_after')):
                 self._refreshState[filename] = entry
 
     def _saveRefreshState(self):
@@ -424,7 +543,11 @@ class ScaleValues(object):
     def _loadWnxData(self):
         document = self._readCache('wnxexp.json')
         if document:
+            revision = reference_revision()
             set_wnx_reference(document)
+            if revision != reference_revision():
+                LOG.info('Applied WNX expected values: revision %d, %d entries',
+                         reference_revision(), len(document['data']))
 
     SOURCES = (('ratingScales.json', URL_RATING_SCALE, valid_rating_scales),
                ('wn8exp.json', URL_WN8, valid_wn8),

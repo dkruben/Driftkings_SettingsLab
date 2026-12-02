@@ -43,10 +43,13 @@ def average_assists(stats):
 
 
 def wnx_assistance(stats):
-    """Radio + track + stun per battle for WNX; None when any total is missing."""
+    """Return assistance only when its denominator matches the other WNX inputs."""
+    battles = stats.getBattlesCount()
+    if battles != stats.getBattlesCountVer2():
+        return None
     totals = [nonnegative_number(getattr(stats, method)())
               for method in ('getDamageAssistedRadio', 'getDamageAssistedTrack', 'getDamageAssistedStun')]
-    return ratio(sum(totals), stats.getBattlesCountVer2()) if None not in totals else None
+    return ratio(sum(totals), battles) if None not in totals else None
 
 
 @override(MarkOnGunAchievement, '__init__')

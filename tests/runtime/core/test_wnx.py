@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import subprocess
 
 from support import RuntimeTest, Settings, dossiers, game_source, module
 
@@ -45,15 +46,81 @@ class WnxTests(RuntimeTest):
             self.api.set_reference({'data': {}})
         self.assertEqual(self.api.get_expected(1), self.expected)
 
-    def test_public_page_parser_rejects_partial_or_changed_pages(self):
-        row = b'{tank_id:1,name:"Example",expected_damage:1000,expected_frags:0.8,expected_spots:0.9,expected_assistance:250}'
-        document = self.api.parse_reference_page(row, minimum=1)
-        self.assertEqual(document['data']['1'], self.expected)
-        for body in (b'<html>offline</html>', row.replace(b'1000', b'-1')):
+    def test_official_adapter_validates_envelope_and_every_row(self):
+        row = dict(tank_id=1, expected_damage=1000, expected_frags=.8,
+                   expected_spots=.9, expected_assistance=0, is_fallback=True)
+        meta = {'status': 'good', 'updated': '2026-12-01T00:00:00Z'}
+
+        def encode(data):
+            return json.dumps(data).encode('utf-8')
+
+        valid = {'meta': meta, 'data': [row]}
+        document = self.api.normalize_reference(encode(valid), minimum=1)
+        self.assertEqual(document['data']['1'], dict(self.expected, assist=0))
+        self.assertEqual(document['metadata']['fallback_vehicle_ids'], [1])
+        self.assertEqual(document['metadata']['publisher_response_timestamp'], meta['updated'])
+        self.assertNotIn('publisher_revision', document['metadata'])
+        self.assertEqual(len(document['metadata']['raw_sha256']), 64)
+        self.assertEqual(len(document['metadata']['calculation_sha256']), 64)
+        bad_rows = [dict(row, **change) for change in (
+            {'tank_id': True}, {'tank_id': 1.0}, {'tank_id': 0},
+            {'expected_damage': 0}, {'expected_frags': True}, {'expected_spots': float('nan')},
+            {'expected_damage': float('inf')}, {'expected_assistance': -1},
+            {'expected_assistance': '0'}, {'is_fallback': 0})]
+        bad_rows.append(dict((key, value) for key, value in row.items() if key != 'expected_assistance'))
+        for malformed in ([], {'data': [row]}, {'meta': {'status': 'bad'}, 'data': [row]},
+                          {'meta': meta, 'data': {}}, {'meta': meta, 'data': [row, row]}):
             with self.assertRaises(ValueError):
-                self.api.parse_reference_page(body, minimum=1)
+                self.api.normalize_reference(encode(malformed), minimum=1)
+        for bad in bad_rows:
+            with self.assertRaises(ValueError):
+                self.api.normalize_reference(encode({'meta': meta, 'data': [bad]}), minimum=1)
         with self.assertRaises(ValueError):
-            self.api.parse_reference_page(row)  # A partial page must not replace the full cache.
+            self.api.normalize_reference(encode(valid))
+
+    def test_reference_revision_ignores_response_and_provenance_changes(self):
+        row = dict(tank_id=1, expected_damage=1000, expected_frags=.8, expected_spots=.9,
+                   expected_assistance=0, is_fallback=True)
+
+        def normalize(updated, rows):
+            body = json.dumps({'meta': {'status': 'good', 'updated': updated}, 'data': rows}).encode('utf-8')
+            return self.api.normalize_reference(body, minimum=1)
+
+        first = normalize('2026-12-01T00:00:00Z', [row, dict(row, tank_id=2)])
+        equivalent = normalize('2026-12-01T00:01:00Z', [dict(row, tank_id=2), dict(row, is_fallback=False)])
+        self.assertNotEqual(first['metadata']['raw_sha256'], equivalent['metadata']['raw_sha256'])
+        self.assertEqual(first['metadata']['calculation_sha256'], equivalent['metadata']['calculation_sha256'])
+        revision = self.api.reference_revision()
+        self.api.set_reference(first)
+        self.assertEqual(self.api.reference_revision(), revision + 1)
+        self.api.set_reference(equivalent)
+        self.assertEqual(self.api.reference_revision(), revision + 1)
+        self.api.set_reference(normalize('2026-12-01T00:02:00Z', [dict(row, expected_damage=999)]))
+        self.assertEqual(self.api.reference_revision(), revision + 2)
+        self.assertEqual(self.api.get_expected(1)['damage'], 999)
+        self.assertIsNone(self.api.get_expected(2))
+
+    def test_independent_javascript_reference(self):
+        vectors = [record['input'] for record in self.reference['ratings']]
+        group = [dict(battles=2, damage=2000, frags=2, spots=2, assistance=0, expected=self.expected),
+                 dict(battles=3, damage=3100, frags=1, spots=2, assistance=500,
+                      expected=dict(self.expected, damage=850)),
+                 dict(battles=10, damage=99999, frags=30, spots=30, assistance=100, expected=None)]
+        groups = [group, group[:1], group[1:]]
+        path = os.path.join(os.path.dirname(__file__), '../../fixtures/wnx_reference.js')
+        try:
+            process = subprocess.Popen(['node', path], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        except OSError:
+            self.skipTest('Node is required for the independent JavaScript comparison')
+        output, _ = process.communicate(json.dumps(dict(vectors=vectors, expected=self.expected,
+                                                       groups=groups)).encode('utf-8'))
+        self.assertEqual(process.returncode, 0)
+        reference = json.loads(output.decode('utf-8'))
+        actual = [self.api.calculate(*(vector + [self.expected])) for vector in vectors]
+        self.assertTrue(any(value != int(value) for value in actual))
+        for value, expected in zip(actual, reference['single']):
+            self.assertAlmostEqual(value, expected)
+        self.assertEqual([self.api.calculate_overall(records) for records in groups], reference['overall'])
 
     def test_tomato_gradient_matches_published_javascript(self):
         colors = self.load('common.utils.colorratting')
@@ -82,7 +149,9 @@ class WnxTests(RuntimeTest):
                          getTotalStats=lambda: module(getAchievement=lambda *args: None))
         api, _ = game_source('lobby/vehicle_carousel.py', {
             'driftkings.interface_catalog': module(gameface_spec=lambda name: {'resource': 'test'}),
-            'driftkings.core.wnx': module(calculate=self.api.calculate, get_expected=lambda ident: self.expected),
+            'driftkings.core.wnx': module(calculate=self.api.calculate, get_expected=lambda ident: self.expected,
+                                               FORMULA_ID=self.api.FORMULA_ID,
+                                               ASSISTANCE_POLICY=self.api.ASSISTANCE_POLICY),
             'driftkings.core.carousel_tiers': module(battle_tiers=lambda *args: (8, 10)),
             'driftkings.stats.vehinfo': module(getVehicleInfoData=lambda ident: {}, calculateRatingScale=lambda *args: 0),
             'gui.shared.personality': module(ServicesLocator=module(itemsCache=module(
@@ -95,3 +164,20 @@ class WnxTests(RuntimeTest):
                          isPremium=False, nationName='germany', descriptor=module(maxHealth=1500))
         values = api['collect'](vehicle)
         self.assertEqual(values['wnx'], int(math.floor(self.api.calculate(1000, 1, 1, 350, self.expected) + .5)))
+
+        stats.getBattlesCountVer2 = lambda: 8
+        self.assertIsNone(api['collect'](vehicle)['wnx'])
+        stats.getBattlesCountVer2 = lambda: 10
+        expected, self.expected = self.expected, None
+        values = api['collect'](vehicle)
+        self.assertIsNone(values['wnx'])
+        self.expected = expected
+        api['update_wnx'](values, vehicle.intCD)
+        self.assertIsNotNone(values['wnx'])
+        previous = values['wnx']
+        self.expected = dict(expected, damage=500)
+        api['update_wnx'](values, vehicle.intCD)
+        self.assertGreater(values['wnx'], previous)
+        self.expected = None
+        api['update_wnx'](values, vehicle.intCD)
+        self.assertIsNone(values['wnx'])
