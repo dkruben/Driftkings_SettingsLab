@@ -4,7 +4,7 @@ Vehicle information and statistics module for Driftkings.
 Handles loading, processing and calculation of various tank statistics.
 """
 from contextlib import closing
-from email.utils import parsedate_tz, mktime_tz
+from email.utils import mktime_tz, parsedate_tz
 import errno
 import hashlib
 import json
@@ -34,8 +34,9 @@ from driftkings.common.utils.compat import integer_types, string_types
 from driftkings.common.utils.filesystem import atomicWrite, recover_file
 from driftkings.core.cache import cache_directory
 from driftkings.core.callbacks import callback
-from driftkings.core.wnx import SOURCE_URL, calculation_hash, normalize_reference, reference_revision
+from driftkings.core.wnx import calculation_hash, normalize_reference, reference_revision
 from driftkings.core.wnx import set_reference as set_wnx_reference
+from driftkings.core.wnx import SOURCE_URL
 from driftkings.core.wnx import valid_reference as valid_wnx
 
 LOG = get_logger('Driftkings.Stats')

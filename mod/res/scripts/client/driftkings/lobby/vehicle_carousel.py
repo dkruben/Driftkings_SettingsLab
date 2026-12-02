@@ -19,9 +19,10 @@ from driftkings.core import carousel as layout
 from driftkings.core.carousel_assets import CarouselImages, normalize_icon_paths
 from driftkings.core.carousel_options import STAT_SORT_KEYS
 from driftkings.core.carousel_tiers import battle_tiers
+from driftkings.core.wnx import ASSISTANCE_POLICY
 from driftkings.core.wnx import calculate as calculate_wnx
+from driftkings.core.wnx import FORMULA_ID
 from driftkings.core.wnx import get_expected as get_wnx_expected
-from driftkings.core.wnx import FORMULA_ID, ASSISTANCE_POLICY
 from driftkings.gameface.lobby.vehicle_carousel import (CarouselController, get_view_config, install_carousel_layout,
                                                         install_gameface, restore_carousel_layout)
 from driftkings.logger import get_logger
