@@ -1,0 +1,594 @@
+"""Unified release manager: the simulated lifecycle, interruption recovery and refusals, with synthetic keys.
+
+What is real: the command layer, candidate verification and signing (sign_candidate, sign_release), finalization
+(promote_release.finalize_candidate), the signature checks (publisher.verify_signature), and draft reconciliation.
+What is stubbed at the external boundary: the compiler and installer (run_build writes a synthetic candidate), the
+GitHub transport (FakeRemote), the existing publish call (run_publish, which mirrors only its draft steps), and the
+git commands. The production signing key is never read: every signature uses a synthetic seed and a patched
+TRUSTED_KEYS.
+"""
+import hashlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from collections import Counter
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from build_tools import promote_release as promotion  # noqa: E402
+from build_tools import publish_release as publisher  # noqa: E402
+from build_tools import release as release  # noqa: E402
+from build_tools import release_state as state_store  # noqa: E402
+from build_tools import sign_candidate  # noqa: E402
+from build_tools import sign_release  # noqa: E402
+from build_tools.package_tools import sha  # noqa: E402
+
+VERSION = '9.8.7'
+COMMIT = 'c' * 40
+TARGET = 'na1010'
+WOTMOD = b'synthetic wotmod bytes'
+SETUP_NAME = 'Driftkings-9.8.7-WoT-2.4.2.0-Setup.exe'
+SETUP = b'MZ synthetic installer'
+SYNTHETIC_SEED = bytes(range(32))
+RECORD = '| Decisão | APPROVED |\n'
+APPROVED = dict(status='approved', approvedBy=['owner'], run='https://example.invalid/run')
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data if isinstance(data, bytes) else data.encode('utf-8'))
+
+
+def fake_git(self, *args):
+    if args[:2] == ('rev-parse', 'HEAD'):
+        return COMMIT
+    if args[:1] == ('status',):
+        return ''
+    raise AssertionError('unexpected git call: %r' % (args,))
+
+
+class FakeRemote(object):
+    """GitHub as the release manager sees it: a listing of releases, with a scripted draft-creation outcome."""
+    repository = 'owner/repo'
+
+    def __init__(self, tag):
+        self.tag = tag
+        self.releases = []
+        self.next_id = 100
+        self.create_mode = 'ok'     # ok | after (created, then the call fails) | before (fails, nothing created)
+        self.create_calls = 0
+
+    def listed(self, tag):
+        return [dict(item) for item in self.releases if item['tag_name'] == tag]
+
+    def visible(self, tag, expected_id=None, delays=()):
+        return self.listed(tag)
+
+    def query(self, path, missing_ok=False):
+        raise AssertionError('unexpected GitHub read in this test: ' + path)
+
+    def add_draft(self, commit=COMMIT):
+        self.next_id += 1
+        self.releases.append(dict(id=self.next_id, tag_name=self.tag, draft=True, target_commitish=commit))
+        return self.next_id
+
+
+class FakeContext(promotion.Context):
+    """Only the promote step is replaced: the real finalize_candidate runs against it."""
+    def __init__(self, root):
+        self.root = root
+
+    def promote(self, folder, version):
+        destination = promotion.release_folder(version)
+        shutil.copytree(folder, destination)
+        return destination
+
+
+class PipelineCase(unittest.TestCase):
+    version, channel = VERSION, 'stable'
+
+    def phrase(self):
+        return sign_candidate.signing_phrase(self.version, self.channel, hashlib.sha256(WOTMOD).hexdigest())
+
+    def setUp(self):
+        base = Path(tempfile.mkdtemp(prefix='dk-pipeline-'))
+        self.addCleanup(shutil.rmtree, base, True)
+        self.root = base / 'repo'
+        self.state_dir = base / 'state'
+        self.signing_root = base / 'signing'
+        self.key = base / 'synthetic-release.key'
+        self.key.write_text(SYNTHETIC_SEED.hex() + '\n', encoding='ascii')
+        self.module = sign_release.load_signature()
+        self.module.TRUSTED_KEYS = (self.module.public_key(SYNTHETIC_SEED).hex(),)
+        write(self.root / 'build_data/release.json', json.dumps(dict(
+            version=self.version, channel=self.channel, repository='owner/repo', version_source='VERSION')))
+        write(self.root / 'build_data/build_config.json', json.dumps(dict(
+            package=dict(release_root='build/releases'), targets={TARGET: dict(realm='NA', build='1')})))
+        write(self.root / ('docs/releases/%s-validation.md' % self.version), RECORD)
+        self.remote = FakeRemote('v' + self.version)
+        self.lines = []
+        self.say = self.lines.append
+        self.verifiers = dict(gate=lambda version, facts: APPROVED)
+        self.calls = Counter()
+        self.runs = 0
+        self.fail_finalize = False
+        patches = [
+            mock.patch.dict(os.environ, {'DK_SIGNING_ROOT': str(self.signing_root), 'DK_SIGNING_KEY': str(self.key)}),
+            mock.patch.object(release, 'ROOT', self.root),
+            mock.patch.object(promotion, 'ROOT', self.root),
+            mock.patch.object(sign_candidate, 'ROOT', self.root),
+            mock.patch.object(sign_candidate, 'LOCAL_CONFIG', self.root / 'build_data/signing.local.json'),
+            mock.patch.object(state_store, 'STATE_DIRECTORY', self.state_dir),
+            mock.patch.object(sign_release, 'load_signature', lambda: self.module),
+            mock.patch.object(publisher, 'signature_module', lambda: self.module),
+            mock.patch.object(publisher, 'prepare', lambda folder: None),   # manifest checks: publisher's own suite
+            mock.patch.object(release, '_tag_commit', lambda tag: COMMIT),
+            mock.patch.object(promotion.Context, 'git', fake_git),
+            mock.patch.object(promotion.Context, 'publish_draft', lambda ctx, release_: self._mark_published(release_)),
+            mock.patch.object(promotion, 'create_release', lambda command, files, manifest: self._create(command)),
+            mock.patch.object(promotion, 'run_build', lambda context, args: self._run_build()),
+            mock.patch.object(promotion, 'run_publish', lambda context, args: self._run_publish(context, args)),
+            mock.patch.object(sign_candidate, 'subprocess', types.SimpleNamespace(
+                run=lambda command, **kwargs: self._finalize_subprocess(command))),
+        ]
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    # ----------------------------------------------------------------- stand-ins at the external boundary
+
+    def _run_build(self):
+        self.calls['build'] += 1
+        self.runs += 1
+        run = self.root / 'build/runs' / ('20261202T1000%02dZ-b%07d' % (self.runs, self.runs))
+        output, evidence = run / 'output', run / 'evidence'
+        digest = hashlib.sha256(WOTMOD).hexdigest()
+        write(output / 'driftkings.wotmod', WOTMOD)
+        write(output / 'release.json', json.dumps(dict(schema=2, version=self.version, channel=self.channel,
+                                                       gameVersion='2.4.2.0', sha256=digest)))
+        write(output / SETUP_NAME, SETUP)
+        report = dict(status='success', mode='release', profile='production', realm='NA', version=self.version,
+                      channel=self.channel, gameVersion='2.4.2.0', target=TARGET, publishable=False,
+                      verification_result='passed', git=dict(commit=COMMIT, dirty=False), tools={'python': 'local'},
+                      output=str(output), evidence=str(evidence), workspace='local', logs='local', wotmod='local',
+                      canonical='local',
+                      artifacts={'driftkings.wotmod': dict(size=len(WOTMOD), sha256=digest),
+                                 'release.json': dict(size=(output / 'release.json').stat().st_size,
+                                                      sha256=sha(output / 'release.json'))})
+        write(evidence / 'build-report.json', json.dumps(json.loads(json.dumps(report))))
+        report['artifacts'][SETUP_NAME] = dict(size=len(SETUP), sha256=sha(output / SETUP_NAME))
+        report['setupArchive'] = None
+        write(output / 'build-report.json', json.dumps(report))
+        names = sorted(set(report['artifacts']) | {'build-report.json'})
+        write(output / 'SHA256SUMS.txt', ''.join('%s  %s\n' % (sha(output / n), n) for n in names))
+        promotion.write_unsigned_evidence(output, self.version, TARGET, COMMIT, channel=self.channel)
+        return output
+
+    def _create(self, command):
+        self.calls['create'] += 1
+        self.remote.create_calls += 1
+        if self.remote.create_mode == 'before':
+            raise subprocess.CalledProcessError(1, command)
+        self.remote.add_draft()
+        if self.remote.create_mode == 'after':
+            raise subprocess.CalledProcessError(1, command)
+
+    def _mark_published(self, release_):
+        self.calls['publish'] += 1
+        for item in self.remote.releases:
+            if item['id'] == release_['id']:
+                item['draft'] = False
+
+    def _run_publish(self, context, args):
+        """Mirrors the draft steps of promote_release.run_publish: gate-free here, since the gate has its own suite."""
+        folder = promotion.release_folder(self.version)
+        # As run_publish does: the provenance file is written before the confirmation check.
+        (folder / 'promotion.json').write_text('{"provenance": "stub"}', encoding='utf-8')
+        token = 'v%s@%s' % (self.version, promotion.artifacts_digest_full(folder)[:16])
+        if args.confirm is None:
+            self.calls['preview'] += 1
+            self.say('preview only; pass --confirm ' + token)
+            return
+        if args.confirm != token:
+            raise ValueError('--confirm must be exactly ' + token)
+        context.create_draft(['gh', 'release', 'create', 'v' + self.version], [], {})
+        drafts = [item for item in self.remote.releases if item['draft']]
+        if len(drafts) != 1:
+            raise ValueError('Expected exactly one draft; found %d' % len(drafts))
+        context.publish_draft(drafts[0])
+
+    def _finalize_subprocess(self, command):
+        self.calls['finalize'] += 1
+        if self.fail_finalize:
+            self.fail_finalize = False
+            raise OSError('simulated interruption during finalization')
+        folder = Path(command[command.index('--folder') + 1])
+        commit = command[command.index('--commit') + 1]
+        target = command[command.index('--target') + 1]
+        try:
+            promotion.finalize_candidate(FakeContext(self.root), folder,
+                                         dict(version=self.version, channel=self.channel, commit=commit), target,
+                                         signature=self.module)
+        except ValueError as error:
+            self.say('finalize refused: %s' % error)
+            return subprocess.CompletedProcess(command, 1)
+        return subprocess.CompletedProcess(command, 0)
+
+    # ---------------------------------------------------------------------------------------- command helpers
+
+    def build(self, target=TARGET):
+        return release.command_build(self.version, target, remote=self.remote, verifiers=self.verifiers, say=self.say)
+
+    def sign(self, confirm=None):
+        return release.command_sign(self.version, confirm=confirm, verifiers=self.verifiers, say=self.say)
+
+    def publish(self, confirm=None):
+        return release.command_publish(self.version, confirm=confirm, remote=self.remote, verifiers=self.verifiers,
+                                       say=self.say)
+
+    def resume(self, confirm=None, target=None):
+        return release.command_resume(self.version, remote=self.remote, verifiers=self.verifiers, confirm=confirm,
+                                      target=target, say=self.say)
+
+    def promoted(self):
+        return Path(promotion.release_folder(self.version))
+
+    def token(self):
+        return 'v%s@%s' % (self.version, promotion.artifacts_digest_full(self.promoted())[:16])
+
+    def status(self):
+        report, _, _, _ = release.build_report(self.version, self.remote, self.verifiers)
+        return report
+
+    def signed_and_finalized(self):
+        self.build()
+        with self.assertRaises(release.ReleaseError):
+            self.sign()              # prepares the candidate and stops at the owner's phrase
+        self.sign(confirm=self.phrase())
+        self.assertTrue((self.promoted() / 'release.json.sig').is_file())
+
+
+class LifecycleTests(PipelineCase):
+    def test_simulated_lifecycle_prepare_build_sign_verify_preview_then_confirmed_publication(self):
+        self.assertEqual(self.status()['nextKind'], 'build')
+        self.build()
+        self.assertEqual(self.calls['build'], 1)
+        self.assertEqual(self.status()['nextKind'], 'sign-prepare')
+
+        with self.assertRaisesRegex(release.ReleaseError, 'owner confirmation'):
+            self.sign()
+        self.assertFalse(any(self.key.name in line for line in self.lines))
+        manifest = json.loads((self.signing_root / self.channel / (self.version + '.dk-candidate.json'))
+                              .read_text(encoding='utf-8'))
+        self.assertEqual(manifest['status'], 'prepared')
+        self.assertFalse((self.signing_root / self.channel / self.version / 'release.json.sig').exists())
+
+        self.sign(confirm=self.phrase())
+        self.assertTrue((self.promoted() / 'release.json.sig').is_file())
+        self.assertTrue((self.promoted() / '.promotion-build.json').is_file())
+
+        self.assertEqual(release.command_verify(self.version, say=self.say), 0)
+        self.assertTrue(any(line.startswith('release.json signature') and line.endswith('PASS')
+                            for line in self.lines))
+
+        self.assertEqual(self.publish(), 0)                       # preview
+        self.assertEqual(self.remote.releases, [])                 # nothing created by a preview
+        with self.assertRaisesRegex(release.ReleaseError, '--confirm must be exactly'):
+            self.publish(confirm='v9.8.7@0000000000000000')
+        self.assertEqual(self.remote.releases, [])
+
+        self.publish(confirm=self.token())
+        self.assertEqual(len(self.remote.releases), 1)
+        self.assertFalse(self.remote.releases[0]['draft'])
+        self.assertEqual(self.status()['next'], 'published; nothing to do')
+
+        self.publish(confirm=self.token())                         # rerun: nothing is created again
+        self.assertEqual(self.remote.create_calls, 1)
+        self.assertEqual(self.calls['build'], 1)
+
+    def test_a_valid_unsigned_build_is_reused_and_a_signed_candidate_is_never_signed_twice(self):
+        self.build()
+        self.build()                                               # the valid unsigned build is reused
+        self.assertIn('Reusing the valid unsigned build', ' '.join(self.lines))
+        self.assertEqual(self.calls['build'], 1)
+        self.signed_and_finalized()
+        self.assertEqual(self.calls['build'], 1)
+        before = (self.promoted() / 'release.json.sig').read_bytes()
+        self.assertEqual(release.command_sign(self.version, verifiers=self.verifiers, say=self.say), 0)
+        self.assertIn('already signed and finalized', ' '.join(self.lines))
+        self.assertEqual((self.promoted() / 'release.json.sig').read_bytes(), before)
+
+    def test_state_records_stages_and_never_holds_key_material(self):
+        self.signed_and_finalized()
+        self.publish(confirm=None)
+        state_text = (self.state_dir / (self.version + '.json')).read_text(encoding='utf-8')
+        self.assertIn('"signing"', state_text)
+        self.assertNotIn(SYNTHETIC_SEED.hex(), state_text)
+        self.assertNotIn('signing_key', state_text)
+
+
+class ImmutabilityTests(PipelineCase):
+    def test_a_preview_never_rewrites_a_published_candidate(self):
+        self.signed_and_finalized()
+        self.publish(confirm=self.token())
+        before = (self.promoted() / 'promotion.json').read_bytes()
+        self.publish()                                             # published: the preview is refused, nothing written
+        self.assertEqual((self.promoted() / 'promotion.json').read_bytes(), before)
+
+
+class ResumeTests(PipelineCase):
+    def test_resume_runs_local_steps_and_stops_at_each_owner_boundary(self):
+        with self.assertRaisesRegex(release.ReleaseError, '--target'):
+            self.resume()                                          # a build needs the target; nothing runs
+        self.assertEqual(self.calls['build'], 0)
+
+        self.assertEqual(self.resume(target=TARGET), 0)
+        self.assertEqual(self.calls['build'], 1)
+        self.assertTrue(any(line.startswith('Owner step: signing needs --confirm "%s"' % self.phrase())
+                            for line in self.lines))
+        self.assertFalse((self.promoted()).exists())
+
+        self.resume(target=TARGET)                                 # again: still no signature without the phrase
+        self.assertEqual(self.calls['build'], 1)
+        self.assertFalse((self.promoted()).exists())
+
+        self.resume(target=TARGET, confirm=self.phrase())               # signs, finalizes, previews, and stops
+        self.assertTrue((self.promoted() / 'release.json.sig').is_file())
+        self.assertEqual(self.remote.releases, [])
+        self.assertIn('Ran: sign, finalize, publish preview', self.lines)
+
+        self.resume(target=TARGET, confirm='wrong token')          # not the token: still no publication
+        self.assertEqual(self.remote.releases, [])
+
+        self.resume(target=TARGET, confirm=self.token())           # the token: one draft, then published
+        self.assertEqual(len(self.remote.releases), 1)
+        self.assertFalse(self.remote.releases[0]['draft'])
+        self.assertEqual(self.calls['build'], 1)
+
+    def test_interrupted_finalization_resumes_without_signing_again(self):
+        self.build()
+        with self.assertRaises(release.ReleaseError):
+            self.sign()
+        self.fail_finalize = True
+        with mock.patch.object(sign_candidate, 'sign', wraps=sign_candidate.sign) as signer:
+            with self.assertRaisesRegex(release.ReleaseError, 'simulated interruption'):
+                self.sign(confirm=self.phrase())
+            self.assertFalse(self.promoted().exists())
+            self.resume(target=TARGET)                             # finalization only, automatic
+            self.assertTrue(self.promoted().is_dir())
+        self.assertEqual(signer.call_count, 1)                     # one signature, ever
+        self.assertEqual(self.calls['build'], 1)
+
+    def test_an_interrupted_build_is_not_counted_and_the_next_build_completes(self):
+        def interrupted(context, args):
+            write(self.root / 'build/runs/20261202T100000Z-dead0001/output/driftkings.wotmod', b'partial')
+            raise OSError('simulated compiler crash')
+        with mock.patch.object(promotion, 'run_build', interrupted):
+            with self.assertRaisesRegex(release.ReleaseError, 'simulated compiler crash'):
+                self.build()
+        self.assertEqual(self.status()['nextKind'], 'build')       # the partial run has no evidence: not a build
+        self.build()
+        self.assertEqual(len(release.find_runs(self.version)), 1)       # only the completed run counts
+        self.assertEqual(self.status()['nextKind'], 'sign-prepare')
+
+
+class RefusalTests(PipelineCase):
+    def test_missing_approval_blocks_a_confirmed_publication_and_creates_no_draft(self):
+        self.signed_and_finalized()
+        self.verifiers = dict(gate=lambda version, facts: None)
+        self.assertEqual(self.status()['nextKind'], 'manual')
+        with self.assertRaisesRegex(release.ReleaseError, 'No approved environment run'):
+            self.publish(confirm=self.token())
+        self.assertEqual(self.remote.releases, [])
+        self.assertEqual(self.remote.create_calls, 0)
+
+    def test_an_invalid_signature_blocks_publication(self):
+        self.signed_and_finalized()
+        manifest = self.promoted() / 'release.json'
+        manifest.write_bytes(manifest.read_bytes() + b' ')         # a changed manifest breaks its signature
+        self.verifiers = dict(gate=lambda version, facts: APPROVED)   # real signature check stays in force
+        self.assertEqual(self.status()['nextKind'], 'manual')
+        with self.assertRaisesRegex(release.ReleaseError, 'not finalized, signed and verified'):
+            self.publish(confirm='v9.8.7@x')
+        self.assertEqual(self.remote.releases, [])
+
+    def test_a_changed_artifact_is_never_signed(self):
+        self.build()
+        run = release.find_runs(self.version)[-1]
+        (run / 'output' / 'driftkings.wotmod').write_bytes(b'tampered after the suite')
+        with self.assertRaisesRegex(release.ReleaseError, 'No valid unsigned build'):
+            self.sign()
+        self.assertFalse((self.signing_root / self.channel / (self.version + '.dk-candidate.json')).exists())
+
+    def test_conflicting_drafts_prevent_publication_and_nothing_is_created(self):
+        self.signed_and_finalized()
+        self.remote.add_draft()
+        self.remote.add_draft()
+        with self.assertRaisesRegex(release.ReleaseError, 'already has 2 draft'):
+            self.publish(confirm=self.token())
+        self.assertEqual(self.remote.create_calls, 0)
+        self.assertEqual(self.status()['nextKind'], 'manual')
+
+    def test_a_draft_whose_creation_failed_after_the_call_is_reconciled_not_duplicated(self):
+        self.signed_and_finalized()
+        self.remote.create_mode = 'after'
+        self.publish(confirm=self.token())                          # the draft exists; reconciled; published once
+        self.assertEqual(self.remote.create_calls, 1)
+        self.assertEqual(len(self.remote.releases), 1)
+        self.assertFalse(self.remote.releases[0]['draft'])
+
+    def test_a_creation_that_left_nothing_is_reported_unknown_and_not_retried(self):
+        self.signed_and_finalized()
+        self.remote.create_mode = 'before'
+        with self.assertRaisesRegex(release.ReleaseError, 'outcome is unknown'):
+            self.publish(confirm=self.token())
+        self.assertEqual(self.remote.create_calls, 1)               # one attempt, no blind retry
+        self.assertEqual(self.remote.releases, [])
+        state = json.loads((self.state_dir / (self.version + '.json')).read_text(encoding='utf-8'))
+        self.assertEqual(state['operation']['stage'], 'draft-create-unknown')
+
+
+class LockAndDiagnosticsTests(PipelineCase):
+    def test_a_repository_lock_held_by_another_version_blocks_mutation_but_not_status(self):
+        with state_store.OperationLock(state_store.REPOSITORY_LOCK):
+            with self.assertRaisesRegex(state_store.StateError, 'repository.lock'):
+                self.build()
+            self.assertEqual(self.status()['nextKind'], 'build')   # read-only status still answers
+
+    def test_a_stale_lock_is_reported_with_its_owner_and_never_removed(self):
+        lock = self.state_dir / (self.version + '.lock')
+        self.state_dir.mkdir(parents=True)
+        lock.write_text(json.dumps(dict(pid=4000000, host=socket.gethostname(), started='2026-12-01T00:00:00Z',
+                                        token='stale')), encoding='utf-8')
+        with self.assertRaisesRegex(state_store.StateError, 'no such process'):
+            self.build()
+        self.assertTrue(lock.is_file())                             # diagnosed, never removed
+
+    def test_a_lock_from_another_host_is_reported_as_not_checkable(self):
+        lock = self.state_dir / (self.version + '.lock')
+        self.state_dir.mkdir(parents=True)
+        lock.write_text(json.dumps(dict(pid=7, host='other-machine', started='2026-12-01T00:00:00Z', token='x')),
+                        encoding='utf-8')
+        with self.assertRaisesRegex(state_store.StateError, 'cannot be checked here'):
+            self.build()
+        self.assertTrue(lock.is_file())
+
+    def test_missing_signing_configuration_is_reported_with_the_exact_setting(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            facts = release.observe(self.version)
+        self.assertEqual(facts['signing']['status'], 'unconfigured')
+        self.assertIn('signing_root', facts['signing']['reason'])
+
+    def test_missing_or_unfound_signing_key_is_named_and_the_key_is_never_read(self):
+        with mock.patch.dict(os.environ, {'DK_SIGNING_ROOT': str(self.signing_root)}, clear=True):
+            self.assertEqual(release.observe(self.version)['signing']['key'], 'missing')
+        with mock.patch.dict(os.environ, {'DK_SIGNING_ROOT': str(self.signing_root),
+                                          'DK_SIGNING_KEY': str(self.signing_root / 'absent.key')}, clear=True):
+            facts = release.observe(self.version)
+        self.assertEqual(facts['signing']['key'], 'not found')
+        self.assertNotIn(SYNTHETIC_SEED.hex(), json.dumps(facts, default=str))
+
+    def test_local_signing_configuration_file_is_read_and_env_overrides_it(self):
+        config = self.root / 'build_data/signing.local.json'
+        write(config, json.dumps(dict(signing_root=str(self.signing_root), signing_key=str(self.key))))
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(release.observe(self.version)['signing']['key'], 'configured')
+            with mock.patch.dict(os.environ, {'DK_SIGNING_KEY': str(self.signing_root / 'other.key')}):
+                self.assertEqual(release.observe(self.version)['signing']['key'], 'not found')
+
+
+class RunSelectionTests(PipelineCase):
+    """Which build run a signed candidate came from: exact identity, refusing ambiguity and mismatch."""
+    def run_with(self, name, **identity):
+        data = dict(schema=1, version=self.version, channel=self.channel, commit=COMMIT, target=TARGET,
+                    wotmodSha256='w' * 64, inventorySha256='i' * 64)
+        data.update(identity)
+        write(self.root / 'build/runs' / name / 'evidence' / sign_candidate.UNSIGNED_EVIDENCE, json.dumps(data))
+        return self.root / 'build/runs' / name
+
+    def identity_of_run(self, run):
+        meta = json.loads((run / 'evidence' / sign_candidate.UNSIGNED_EVIDENCE).read_text(encoding='utf-8'))
+        return {key: meta[key] for key in ('commit', 'target', 'wotmodSha256', 'inventorySha256')}
+
+    def test_same_commit_and_target_but_different_artifacts_selects_the_exact_candidate(self):
+        self.build()
+        good = release.find_runs(self.version)[-1]
+        decoy = self.run_with('zz-decoy', wotmodSha256='e' * 64, inventorySha256='f' * 64)
+        runs = [good, decoy]
+        run, problem = release.signed_run(dict(runs=runs, signing=dict(data=self.identity_of_run(good))))
+        self.assertEqual((run, problem), (good, None))
+        run, problem = release.signed_run(dict(runs=runs, signing=dict(data=self.identity_of_run(decoy))))
+        self.assertEqual((run, problem), (decoy, None))
+
+    def test_two_runs_with_identical_identity_are_ambiguous_and_nothing_is_chosen(self):
+        self.build()
+        good = release.find_runs(self.version)[-1]
+        twin = self.run_with('zz-twin', wotmodSha256=self.identity_of_run(good)['wotmodSha256'],
+                             inventorySha256=self.identity_of_run(good)['inventorySha256'])
+        run, problem = release.signed_run(dict(runs=[good, twin], signing=dict(data=self.identity_of_run(good))))
+        self.assertIsNone(run)
+        self.assertIn('ambiguous', problem)
+
+    def test_a_candidate_without_a_matching_run_is_refused(self):
+        self.build()
+        good = release.find_runs(self.version)[-1]
+        data = dict(self.identity_of_run(good), wotmodSha256='0' * 64)
+        run, problem = release.signed_run(dict(runs=[good], signing=dict(data=data)))
+        self.assertIsNone(run)
+        self.assertIn('no build run has the signed candidate', problem)
+
+
+class BetaCase(PipelineCase):
+    """The beta route: build, sign and publish a beta. Beta-to-stable promotion is not a release-manager command."""
+    version, channel = '9.8.7-beta.1', 'beta'
+
+    def test_beta_build_sign_verify_preview_and_confirmed_publication(self):
+        self.build()
+        self.assertEqual(self.status()['nextKind'], 'sign-prepare')
+        with self.assertRaisesRegex(release.ReleaseError, 'owner confirmation'):
+            self.sign()
+        self.assertTrue(self.phrase().startswith('SIGN 9.8.7-beta.1 beta '))
+        with self.assertRaisesRegex(release.ReleaseError, 'owner confirmation'):
+            self.sign(confirm='SIGN 9.8.7-beta.1 stable ' + self.phrase().split()[-1])   # a stable phrase is refused
+        self.sign(confirm=self.phrase())
+        promoted = self.promoted()
+        self.assertEqual(promoted.parent.name, 'beta')
+        self.assertTrue((promoted / 'release.json.sig').is_file())
+        self.assertEqual(release.command_verify(self.version, say=self.say), 0)
+        self.publish()                                             # preview
+        self.assertEqual(self.remote.releases, [])
+        self.publish(confirm=self.token())
+        self.assertEqual(len(self.remote.releases), 1)
+        self.assertEqual(self.remote.releases[0]['tag_name'], 'v9.8.7-beta.1')
+        self.assertFalse(self.remote.releases[0]['draft'])
+        self.assertEqual(self.calls['build'], 1)
+
+    def test_beta_resume_stops_at_the_owner_boundaries(self):
+        self.resume(target=TARGET)
+        self.assertFalse(self.promoted().exists())
+        self.resume(target=TARGET, confirm=self.phrase())
+        self.assertTrue((self.promoted() / 'release.json.sig').is_file())
+        self.assertEqual(self.remote.releases, [])
+        self.resume(target=TARGET, confirm=self.token())
+        self.assertEqual(len(self.remote.releases), 1)
+        self.assertEqual(self.calls['build'], 1)
+
+
+class HelperFormatTests(unittest.TestCase):
+    """The shared helpers keep the formats the existing tools have always printed and accepted."""
+    def test_publication_token_format_is_unchanged(self):
+        self.assertEqual(promotion.publication_token('v9.8.7', 'a' * 64), 'v9.8.7@' + 'a' * 16)
+
+    def test_signing_phrase_format_is_unchanged(self):
+        self.assertEqual(sign_candidate.signing_phrase('9.8.7', 'stable', 'b' * 64), 'SIGN 9.8.7 stable bbbbbbbb')
+
+
+class PrepareAndVerifyTests(PipelineCase):
+    def test_stable_prepare_uses_the_existing_promotion_prepare(self):
+        with mock.patch.object(promotion, 'run_prepare') as run_prepare:
+            self.assertEqual(release.command_prepare('9.8.8', say=self.say), 0)
+        self.assertEqual(run_prepare.call_args.args[1].stable, '9.8.8')
+
+    def test_beta_prepare_refuses_a_dirty_checkout(self):
+        with mock.patch.object(promotion.Context, 'git', lambda self, *a: ' M build_data/release.json'
+                               if a[:1] == ('status',) else COMMIT):
+            with self.assertRaisesRegex(release.ReleaseError, 'Commit or set aside'):
+                release.command_prepare('9.8.8-beta.1', say=self.say)
+
+    def test_verify_refuses_when_nothing_is_finalized(self):
+        with self.assertRaisesRegex(release.ReleaseError, 'Nothing is finalized'):
+            release.command_verify(self.version, say=self.say)
+
+
+if __name__ == '__main__':
+    unittest.main()

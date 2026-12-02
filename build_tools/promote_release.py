@@ -172,6 +172,12 @@ def artifacts_digest(folder):
     return sha(folder / 'SHA256SUMS.txt')[:16]
 
 
+def publication_token(tag, inventory_sha256):
+    """What `publish --confirm` must equal: the stable tag and the first 16 hex digits of the inventory digest.
+    The release manager and this tool both use it, so the printed preview and the accepted token never differ."""
+    return '%s@%s' % (tag, inventory_sha256[:16])
+
+
 def gate_title(beta, commit, digest):
     """Beta route. Must match run-name in .github/workflows/promotion-gate.yml."""
     return 'Promotion %s @ %s # %s' % (beta, commit, digest)
@@ -896,7 +902,7 @@ def run_publish(context, args):
         gate = find_gate(context, route_label(args), commit, digest, args.waive_environment_review, title=title)
     write_json(folder / PROVENANCE, provenance(context, state, gate, folder, context.viewer()))
     files = files + [folder / PROVENANCE]
-    token = '%s@%s' % (identity['tag'], digest)
+    token = publication_token(identity['tag'], sha(folder / 'SHA256SUMS.txt'))
     if args.confirm is None:
         print(json.dumps(dict(command=command + ['--draft'], assets={path.name: sha(path) for path in files}, gate=gate,
                               publication='preview only'), indent=2))

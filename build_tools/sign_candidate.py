@@ -89,6 +89,12 @@ def write_atomic(path, data):
     os.replace(temporary, path)
 
 
+def signing_phrase(version, channel, wotmod_sha256):
+    """The owner's confirmation phrase for signing one candidate: version, channel and the first 8 hex digits of the
+    WOTMOD digest. The release manager prints and checks the same phrase through this function."""
+    return 'SIGN %s %s %s' % (version, channel, wotmod_sha256[:8])
+
+
 def candidate_location(root, version, channel):
     return Path(root) / channel / version
 
@@ -203,7 +209,7 @@ def sign(candidate, confirm=None, out=print):
     module = sign_release.load_signature()
     trusted = tuple(module.TRUSTED_KEYS)
     need(trusted, 'TRUSTED_KEYS is empty; nothing can be signed')
-    phrase = 'SIGN %s %s %s' % (manifest['version'], manifest['channel'], manifest['wotmodSha256'][:8])
+    phrase = signing_phrase(manifest['version'], manifest['channel'], manifest['wotmodSha256'])
     out('Candidate:   %s/%s' % (manifest['version'], manifest['channel']))
     out('Commit:      %s' % manifest['commit'])
     out('Target:      %s' % manifest['target'])
