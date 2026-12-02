@@ -116,8 +116,16 @@ def in_game_header(regions):
 
 
 def render(version='<versão-beta>', target='<versão-stable>', commit='<commit-completo>', game='<versão-do-wot>',
-           package='<sha256-do-driftkings.wotmod>'):
-    """A blank record: every result starts NOT TESTED and the decision starts PENDING."""
+           package='<sha256-do-driftkings.wotmod>', automated=None, region_builds=None, region_evidence=None,
+           issues=()):
+    """A blank record: every result starts NOT TESTED and the decision starts PENDING.
+
+    automated: {check id: (result, evidence)} for the automatic rows that were actually run.
+    region_builds: {region: client build text} for the regional table; decisions always stay as the default.
+    region_evidence: {region: environment and evidence text}; it never changes a decision.
+    issues: known-issue rows (id, severity, state, verification, description); an empty list keeps the table empty.
+    """
+    automated, region_builds, region_evidence = automated or {}, region_builds or {}, region_evidence or {}
     identity = (('Versão', version), ('Estável alvo', target), ('Commit', commit), ('Tag', 'v' + version),
                 ('Versão do WoT', game), ('SHA-256 do pacote', package))
     decision = (('Decisão', PENDING), ('Aprovado por', '<nome>'), ('Data', '<AAAA-MM-DD>'),
@@ -129,15 +137,17 @@ def render(version='<versão-beta>', target='<versão-stable>', commit='<commit-
              'Uma região nunca vale como prova de outra. Regras em [docs/releases/README.md](README.md).', '']
     lines += ['## Identificação', ''] + table(SECTIONS['Identificação'], identity)
     lines += ['', '## Regiões', '']
-    lines += table(SECTIONS['Regiões'], [(region, PENDING if regions == PRODUCTION_REGIONS else NOT_VALIDATED, '-', '-', '-', '-')
-                                          for region in regions])
+    lines += table(SECTIONS['Regiões'], [(region, PENDING if regions == PRODUCTION_REGIONS else NOT_VALIDATED,
+                                          region_builds.get(region, '-'), '-', '-', region_evidence.get(region, '-'))
+                                         for region in regions])
     lines += ['', '## Testes automáticos', '']
-    lines += table(SECTIONS['Testes automáticos'], [(name, text, NOT_TESTED, '-') for name, text in AUTOMATED])
+    lines += table(SECTIONS['Testes automáticos'], [(name, text) + tuple(automated.get(name, (NOT_TESTED, '-')))
+                                                    for name, text in AUTOMATED])
     lines += ['', '## Testes em jogo', '']
     lines += table(in_game_header(regions), [(name, 'YES' if blocking else 'NO', text) +
                                                 (NOT_TESTED,) * len(regions) + ('-',)
                                                 for name, blocking, text in IN_GAME])
-    lines += ['', '## Problemas conhecidos', ''] + table(SECTIONS['Problemas conhecidos'], ())
+    lines += ['', '## Problemas conhecidos', ''] + table(SECTIONS['Problemas conhecidos'], tuple(issues))
     lines += ['', '## Aprovação final', ''] + table(SECTIONS['Aprovação final'], decision)
     return '\n'.join(lines) + '\n'
 

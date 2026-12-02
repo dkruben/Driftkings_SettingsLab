@@ -8,6 +8,13 @@
   sign    <version> [--confirm PHRASE]    offline signing. Prepares the candidate, signs only after the owner passes
                                           the printed phrase, then finalizes and promotes the signed folder.
   verify  <version>                       read-only: release and inventory signatures, artifacts and manifest.
+  validate <version> [--run-suites] [--k2]
+                                          drafts the validation record under build/validation/<version>/: identity,
+                                          CI and signature evidence, suite evidence bound to the candidate commit,
+                                          regional build and input evidence, and the K2 row. Valid evidence for the
+                                          exact candidate is reused; --run-suites runs missing suites and --k2 runs
+                                          the isolated K2 executor. Regional decisions, the K2 state and the final
+                                          decision stay for the owner; validate never approves.
   publish <version> [--confirm TOKEN]     preview by default. With the token: one reconciled draft, full remote asset
                                           verification, then publication through the existing promotion checks.
   resume  <version> [--target T] [--confirm X]
@@ -22,9 +29,11 @@ files, signatures, GitHub and approvals. Mutating commands hold the repository l
 """
 import argparse
 import contextlib
+import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -36,7 +45,9 @@ if str(ROOT) not in sys.path:
 from build_tools import publish_release as publisher  # noqa: E402
 from build_tools import promote_release as promotion  # noqa: E402
 from build_tools import release_state as state_store  # noqa: E402
+from build_tools import k2_validation  # noqa: E402
 from build_tools import sign_candidate  # noqa: E402
+from build_tools import validation_record  # noqa: E402
 from build_tools.compiler import sync_release_version, version_contract  # noqa: E402
 from build_tools.package_tools import sha  # noqa: E402
 from build_tools.publication_state import CANDIDATE_FROZEN, candidate_state  # noqa: E402
@@ -790,6 +801,341 @@ def command_resume(version, remote=None, verifiers=None, confirm=None, target=No
     return 1 if report['blockers'] else 0
 
 
+VALIDATION_ROOT = ROOT / 'build' / 'validation'
+SUITES = (   # automatic rows backed by a suite; each runs only with --run-suites, at the candidate commit
+    ('auto.build', ('tests/run_python.py', '--suite', 'build')),
+    ('auto.runtime', ('tests/run_python.py', '--suite', 'runtime')),
+    ('auto.frontend', ('npm', '--prefix', 'build_tools/javascript', 'test')),
+    ('auto.artifacts', ('tests/run_python.py', '--suite', 'artifacts', '--wotmod', '{wotmod}')),
+)
+SUITE_SCHEMA = 1
+OWNER_LIMITATIONS = (
+    'Automatic rows prove only what they name, at the candidate commit and tree; a PASS here is not a game test.',
+    'Regional rows carry build, source and installed-client input evidence only; every regional decision stays '
+    'PENDING for the owner. Runtime verification and waivers are never inferred.',
+    'K2 is isolated only: no live discovery from the client, no in-game update, no interruption during partial '
+    'replacement, no reversal after replacement; the game is never started.',
+)
+
+
+def _cell(text):
+    """One table cell: a line break or a pipe would break the record table."""
+    return ' '.join(str(text).replace('|', '/').split())[:600] or '-'
+
+
+def _git(*args):
+    return subprocess.run(['git'] + list(args), cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          universal_newlines=True).stdout.strip()
+
+
+def checkout_identity():
+    """(commit, tree, clean) of the checkout the suites would run in.
+
+    Clean means no tracked change and no untracked file: an untracked module or test is outside the tree hash but
+    can still be imported or collected by a suite, so its presence makes the result unattributable to the commit.
+    """
+    return (_git('rev-parse', 'HEAD'), _git('rev-parse', 'HEAD^{tree}'),
+            _git('status', '--porcelain', '--untracked-files=all') == '')
+
+
+def _blob(commit, path):
+    """Blob id of a tracked file at a commit, or None when the commit does not contain it."""
+    if not commit:
+        return None
+    completed = subprocess.run(['git', 'rev-parse', '--verify', '--quiet', '%s:%s' % (commit, path)], cwd=str(ROOT),
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
+    return (completed.stdout.strip() or None) if completed.returncode == 0 else None
+
+
+def run_command(argv):
+    """Default suite runner: (exit code, combined output)."""
+    resolved = shutil.which(argv[0]) or argv[0]
+    completed = subprocess.run([resolved] + list(argv[1:]), cwd=str(ROOT), stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, universal_newlines=True, errors='replace')
+    return completed.returncode, completed.stdout
+
+
+def _signed_build_report(facts):
+    """The candidate build report, only when the signed inventory lists exactly these bytes."""
+    folder = Path(facts['folder'])
+    if not (facts['signed'] and facts['verified'] and (folder / 'build-report.json').is_file()):
+        return None
+    try:
+        if k2_validation.read_inventory(folder).get('build-report.json') != sha(folder / 'build-report.json'):
+            return None
+        return json.loads((folder / 'build-report.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+
+
+def _suite_binding(name, command, facts, checkout):
+    commit, tree, _ = checkout
+    binding = dict(check=name, command=list(command), commit=commit, tree=tree, candidateCommit=facts['commit'])
+    if name == 'auto.artifacts':
+        binding['wotmodSha256'] = facts['wotmodSha256']
+    return binding
+
+
+def _suite_row(name, record, folder):
+    """PASS only for exit 0 with a recognised test summary; FAIL for a recorded failure."""
+    summary = record.get('summary') or 'no test summary'
+    text = 'exit %s; %s; commit %s; tree %s; evidence=%s' % (
+        record['exitCode'], summary, record['commit'][:12], record['tree'][:12],
+        (folder / ('%s.json' % name)).relative_to(ROOT).as_posix() if str(folder).startswith(str(ROOT))
+        else str(folder / ('%s.json' % name)))
+    if record['exitCode'] == 0 and record.get('summary'):
+        return validation_record.PASS, _cell(text)
+    if record['exitCode'] == 0:   # exit 0 without a test summary proves nothing about the suite
+        return validation_record.NOT_TESTED, _cell('unrecognised output: ' + text)
+    return validation_record.FAIL, _cell(text)
+
+
+def summary_of(output):
+    """The unittest or node summary line; None when the output carries no recognisable result."""
+    lines = [line.strip() for line in (output or '').splitlines()]
+    ran = [line for line in lines if re.match(r'\ARan \d+ tests? in ', line)]
+    if ran and any(re.match(r'\A(OK|FAILED)\b', line) for line in lines):
+        verdict = [line for line in lines if re.match(r'\A(OK|FAILED)\b', line)][-1]
+        return '%s, %s' % (ran[-1].split(' in ')[0], verdict)
+    passed = [line for line in lines if re.match(r'\AFrontend suites executed: [1-9]\d*\Z', line)]
+    return passed[-1] if passed else None
+
+
+def _suites(facts, run_suites, suite_runner, python, folder, checkout):
+    """Automatic suite rows from evidence bound to the candidate commit, tree, command and package digest.
+
+    Existing evidence with the same binding is reused; other evidence is stale and ignored. Suites run only with
+    --run-suites, and only when the checkout is the candidate commit with no tracked changes.
+    """
+    results, notes, references = {}, [], {}
+    commit, tree, clean = checkout
+    package = Path(facts['folder']) / 'driftkings.wotmod'
+    for name, template in SUITES:
+        command = tuple(str(package) if part == '{wotmod}' else part for part in template)
+        binding = _suite_binding(name, command, facts, checkout)
+        path = folder / ('%s.json' % name)
+        stored = None
+        if path.is_file():
+            try:
+                stored = json.loads(path.read_text(encoding='utf-8'))
+            except ValueError:
+                stored = None
+        reusable = (stored is not None and stored.get('schema') == SUITE_SCHEMA and
+                    {key: stored.get(key) for key in binding} == binding and
+                    stored.get('outputSha256') == hashlib.sha256((stored.get('outputTail') or '').encode('utf-8')).hexdigest())
+        if reusable and not run_suites:
+            results[name] = _suite_row(name, stored, folder)
+            references[name] = dict(path=str(path), status=results[name][0], reused=True)
+            continue
+        if not run_suites:
+            if stored is not None:
+                notes.append('%s evidence is stale for this candidate or checkout; ignored' % name)
+            continue
+        if commit != facts['commit'] or not clean:
+            results[name] = (validation_record.NOT_TESTED, _cell(
+                'not run: checkout %s%s is not the candidate commit %s' % (
+                    commit[:12], '' if clean else ' with tracked changes or untracked files',
+                    (facts['commit'] or '-')[:12])))
+            continue
+        if name == 'auto.artifacts' and (not package.is_file() or sha(package) != facts['wotmodSha256']):
+            results[name] = (validation_record.NOT_TESTED, 'not run: candidate package missing or changed')
+            continue
+        argv = list(command) if command[0] == 'npm' else [python, '-B'] + list(command)
+        code, output = suite_runner(argv)
+        if name == 'auto.artifacts' and sha(package) != facts['wotmodSha256']:
+            code, output = 'package-changed', (output or '') + '\ncandidate package changed during the suite'
+        tail = '\n'.join((output or '').splitlines()[-40:])
+        record = dict(binding, schema=SUITE_SCHEMA, exitCode=code, summary=summary_of(output), outputTail=tail,
+                      outputSha256=hashlib.sha256(tail.encode('utf-8')).hexdigest(),
+                      finishedAt=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+        folder.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(record, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+        results[name] = _suite_row(name, record, folder)
+        references[name] = dict(path=str(path), status=results[name][0], reused=False)
+    return results, notes, references
+
+
+def _automated(facts, ci_query):
+    """CI and signature rows: only real results. Anything not established stays NOT TESTED."""
+    results = {}
+    if facts['commit'] is None:
+        results['auto.ci'] = (validation_record.NOT_TESTED, 'no build report: commit unknown')
+    else:
+        try:
+            urls = publisher.require_green_ci(_repository(), facts['commit'], query=ci_query or publisher.github_json)
+            results['auto.ci'] = (validation_record.PASS, _cell('newest push run green for commit %s: %s' % (
+                facts['commit'][:12], ' '.join(urls))))
+        except ValueError as error:
+            results['auto.ci'] = (validation_record.FAIL, _cell(error))
+        except (OSError, subprocess.SubprocessError) as error:
+            results['auto.ci'] = (validation_record.NOT_TESTED, _cell('GitHub unavailable: %s' % error))
+    if facts['signed'] and facts['verified']:
+        results['auto.signature'] = (validation_record.PASS, _cell(
+            'release.json.sig and SHA256SUMS.txt.sig verified with TRUSTED_KEYS; package %s; inventory %s' % (
+                facts['wotmodSha256'], facts['inventorySha256'])))
+    elif facts['signatureError'] or facts['verifyError']:
+        results['auto.signature'] = (validation_record.FAIL, _cell(facts['signatureError'] or facts['verifyError']))
+    return results
+
+
+def _regions(facts, game, report):
+    """Regional build and compatibility evidence from trusted inputs; decisions are never set here.
+
+    Inputs: the tracked build configuration (targets per realm), the build report the signed inventory lists, and
+    the per-target inputs documents as they exist at the candidate commit (cited with their blob id). Only the
+    signed build report is bound to the candidate, so only that evidence carries the candidate digest; an inputs
+    document is cited as unbound technical evidence whose currency the owner must confirm. Nothing here sets a
+    decision or a PASS.
+    """
+    config = read_json(ROOT / 'build_data/build_config.json')
+    builds, evidence = {}, {}
+    for region in validation_record.record_regions(game):
+        targets = sorted((name, item['build']) for name, item in config.get('targets', {}).items()
+                         if item.get('realm') == region)
+        pieces = []
+        source = (report or {}).get('source_client') or {}
+        if targets:
+            text = ', '.join('#%s' % build for _, build in targets)
+            if source.get('realm') == region and source.get('revision'):
+                text += ' / revisão %s' % source['revision']
+            builds[region] = text
+        if report and report.get('realm') == region and source.get('realm') == region:
+            pieces.append('[automated build, bound to package %s] candidate built for %s from %s #%s sources '
+                          '(signed build report)' % (facts['wotmodSha256'], report.get('target'), region,
+                                                    source.get('build')))
+        elif report and region in (report.get('runtime_realms') or ()):
+            pieces.append('[automated build] %s listed as a runtime realm by the signed build report' % region)
+        for name, _ in targets:
+            relative = '%s/%s-%s-inputs.md' % (validation_record.RECORD_FOLDER, game, name)
+            blob = _blob(facts['commit'], relative)
+            if blob:
+                pieces.append('[source / installed-client inputs, not bound to this candidate; owner confirms '
+                              'currency] %s at %s blob %s' % (relative, facts['commit'][:12], blob[:12]))
+        if not pieces:
+            pieces.append('NOT TESTED: no build or input evidence')
+        pieces.append('Decision: owner; runtime NOT TESTED')
+        evidence[region] = _cell('; '.join(pieces))
+    return builds, evidence
+
+
+def _k2(facts, run_k2, execute, verify, folder):
+    """The K2 row and its evidence reference. The state stays OPEN until the owner decides."""
+    reference = dict(path=str(folder / k2_validation.RESULT_NAME))
+    result, reason = verify(folder, facts['folder'])
+    if result is None and run_k2:
+        try:
+            execute(facts['folder'], folder, _repository())
+        except (k2_validation.K2Error, OSError, subprocess.SubprocessError) as error:
+            reference.update(status='not tested', reason=str(error))
+            return _cell('NOT TESTED: K2 could not run: %s' % error), reference
+        result, reason = verify(folder, facts['folder'])
+        reused = False
+    else:
+        reused = result is not None
+    if result is None:
+        reference.update(status='not tested' if reason == 'no K2 evidence' else 'refused', reason=reason)
+        hint = '' if run_k2 else ' Run validate with --k2.'
+        return _cell('%s: %s.%s' % ('NOT TESTED' if reason == 'no K2 evidence' else 'REFUSED', reason, hint)), reference
+    reference.update(status='verified', reason=reason, reused=reused, run=result['run'],
+                     sha256=sha(folder / k2_validation.RESULT_NAME))
+    phases = '; '.join('%s passed' % item['phase'] for item in result['phases'])
+    text = ('Isolated K2 evidence %s: %s -> %s; %s; helper %s from v%s. %s. Scope: %s. Owner sets FIXED after '
+            'review.' % (reason, result['previous']['version'], facts['version'], phases,
+                         result['helper']['sha256'][:16], result['previous']['version'],
+                         'Reused' if reused else 'New run', k2_validation.SCOPE))
+    return _cell(text), reference
+
+
+def _write_draft(facts, automated, k2_text, game, regions):
+    """Render and evaluate the draft. Returns (record text, problems): the decision is PENDING, so problems remain."""
+    target = facts['version'] if facts['channel'] == 'stable' else validation_record.stable_target(facts['version'])
+    issues = (('K2', 'BLOCKER', 'OPEN', 'updater.check, updater.apply', k2_text),)
+    builds, evidence = regions
+    text = validation_record.render(facts['version'], target, facts['commit'] or '<commit-completo>', game,
+                                    facts['wotmodSha256'] or '<sha256-do-driftkings.wotmod>', automated=automated,
+                                    region_builds=builds, region_evidence=evidence, issues=issues)
+    try:
+        validation_record.evaluate(text, facts['version'], target, facts['commit'])
+        problems = []
+    except ValueError as error:
+        problems = [line for line in str(error).split('\n') if line.strip()] or [str(error)]
+    return text, problems
+
+
+def command_validate(version, verifiers=None, run_suites=False, run_k2=False, ci_query=None, suite_runner=None,
+                     python=sys.executable, k2_execute=None, k2_verify=None, checkout=None, say=print):
+    """Draft the validation record of one candidate under build/validation/<version>. Approves nothing.
+
+    Reuses suite and K2 evidence bound to this exact candidate; runs missing suites only with run_suites and K2
+    only with run_k2. Evidence references are recorded in the advisory release state.
+    """
+    notes = []
+    with locked(version):
+        facts = observe(version, None, verifiers)
+        if not facts['folderExists']:
+            raise ReleaseError('No promoted candidate for %s: run build and sign first' % version)
+        game = read_json(ROOT / 'build_data/build_config.json')['game']['version']
+        folder = VALIDATION_ROOT / version
+        automated = _automated(facts, ci_query)
+        suites, suite_notes, suite_refs = _suites(facts, run_suites, suite_runner or run_command, python,
+                                                  folder / 'suites', checkout or checkout_identity())
+        automated.update(suites)
+        notes.extend(suite_notes)
+        k2_text, k2_ref = _k2(facts, run_k2, k2_execute or k2_validation.execute,
+                              k2_verify or k2_validation.verify_evidence, folder / 'k2')
+        regions = _regions(facts, game, _signed_build_report(facts))
+        text, problems = _write_draft(facts, automated, k2_text, game, regions)
+        folder.mkdir(parents=True, exist_ok=True)
+        record = folder / 'validation-record.md'
+        record.write_text(text, encoding='utf-8')
+        digest = promotion.record_digest(text)
+        summary = dict(version=version, channel=facts['channel'], identity=identity_of(facts), recordSha256=digest,
+                       automated={name: list(item) for name, item in automated.items()}, suites=suite_refs,
+                       k2=dict(k2_ref, text=k2_text), regions=regions[1], problems=problems, notes=notes,
+                       generatedAt=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+        (folder / 'validation-summary.json').write_text(json.dumps(summary, indent=2, ensure_ascii=False) + '\n',
+                                                       encoding='utf-8')
+
+        def mutate(state):
+            state['evidence'] = dict(validationDraft=dict(path=str(record), sha256=digest),
+                                     suites=suite_refs, k2=k2_ref, observedAt=summary['generatedAt'])
+        update_state(version, identity_of(facts), mutate, notes)
+    say(owner_summary(version, facts, automated, k2_text, problems, record, regions[1], notes))
+    return 0
+
+
+def owner_summary(version, facts, automated, k2_text, problems, record, regions, notes=()):
+    names = [name for name, _ in validation_record.AUTOMATED]
+    rows = ['%s %s' % (name, automated.get(name, (validation_record.NOT_TESTED, ''))[0]) for name in names]
+    not_run = [name for name in names
+               if automated.get(name, (validation_record.NOT_TESTED,))[0] != validation_record.PASS]
+    suites_pending = any(name in not_run for name, _ in SUITES)
+    k2_pending = not k2_text.startswith('Isolated K2 evidence')
+    if suites_pending:
+        action = 'check out the candidate commit, then validate %s --run-suites' % version
+    elif k2_pending:
+        action = 'validate %s --k2 (isolated K2 against the previous stable)' % version
+    else:
+        action = ('owner: fill the in-game results and regional decisions in the draft, set the K2 state, then copy '
+                  'it to docs/releases after review')
+    lines = ['Validation draft for %s (%s)' % (version, facts['channel']),
+             'Identity: version %s, commit %s, package %s, inventory %s' % (
+                 version, (facts['commit'] or '-')[:12], (facts['wotmodSha256'] or '-')[:16],
+                 (facts['inventorySha256'] or '-')[:16]),
+             'Automated: ' + '; '.join(rows),
+             'Regional (decisions PENDING): ' + '; '.join('%s: %s' % item for item in sorted(regions.items())),
+             'K2: ' + k2_text,
+             'Not performed: ' + (', '.join(not_run) or 'none') + '; every in-game row (owner).',
+             'Known limitations: ' + ' '.join(OWNER_LIMITATIONS),
+             'Owner decisions: each regional decision, the K2 state, waivers, and the final decision. '
+             'The draft holds PENDING.',
+             'Open problems: ' + ('; '.join(problems) if problems else 'none'),
+             'Draft: ' + str(record),
+             'Next action: ' + action]
+    lines.extend('note: ' + note for note in notes)
+    return '\n'.join(lines)
+
+
 def format_text(report):
     lines = ['Release %s (%s)  tag %s' % (report['version'], report['channel'], report['tag']),
              'commit: %s   tag commit: %s' % (report['commit'] or '-', report['tagCommit'] or 'none'),
@@ -824,6 +1170,11 @@ def main(argv=None):
     publish = commands.add_parser('publish', help='publication preview, or publication with --confirm')
     publish.add_argument('version')
     publish.add_argument('--confirm', help='<tag>@<inventory digest> printed by the preview')
+    validate = commands.add_parser('validate', help='draft the validation record; approves nothing')
+    validate.add_argument('version')
+    validate.add_argument('--run-suites', action='store_true',
+                          help='run automatic suites that have no valid evidence (candidate commit checked out)')
+    validate.add_argument('--k2', action='store_true', help='run isolated K2 when no valid evidence exists')
     resume = commands.add_parser('resume', help='run the next local step; stop at owner steps')
     resume.add_argument('version')
     resume.add_argument('--target', help='needed when the next step is a build')
@@ -841,6 +1192,8 @@ def main(argv=None):
             return command_sign(args.version, confirm=args.confirm)
         if args.command == 'verify':
             return command_verify(args.version)
+        if args.command == 'validate':
+            return command_validate(args.version, run_suites=args.run_suites, run_k2=args.k2)
         if args.command == 'publish':
             return command_publish(args.version, confirm=args.confirm)
         return command_resume(args.version, confirm=args.confirm, target=args.target)
