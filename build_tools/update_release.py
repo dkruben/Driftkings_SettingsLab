@@ -47,8 +47,12 @@ def require_tagged_revision(commit, head, tag):
 
 
 def require_stable_replacement_consent(channel, publish, consent):
-    require(channel != 'stable' or not publish or consent,
-            'Refusing to overwrite the assets of a stable release; pass --replace-stable-assets for a recovery')
+    """A published stable release is immutable: its assets are never replaced, with or without the legacy
+    --replace-stable-assets flag (which bypassed the protected stable-release approval). Publish a new version
+    through promote_release.py or release.py instead. A local rebuild without --publish is still allowed."""
+    require(channel != 'stable' or not publish,
+            'Refusing to overwrite the assets of a published stable release: published releases are immutable and '
+            '--replace-stable-assets no longer applies. Publish a new version through build_tools/release.py.')
 
 
 def main():
@@ -57,7 +61,7 @@ def main():
     parser.add_argument('--key', type=Path, default=ROOT / 'release-signing.key')
     parser.add_argument('--publish', action='store_true', help='Replace existing release assets after validation')
     parser.add_argument('--replace-stable-assets', action='store_true',
-                        help='Required with --publish on a stable release; this overwrites what users already download')
+                        help='Retired: a published stable release is immutable; accepted for compatibility, never applied')
     args = parser.parse_args()
     try:
         release = read_json(ROOT / 'build_data/release.json')

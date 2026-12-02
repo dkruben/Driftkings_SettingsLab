@@ -21,45 +21,41 @@ A validation record is a plain-text file with fixed rules. It records what a per
 
 The evaluation refuses a record when the decision is not `APPROVED`, the approver or date is missing, the commit or version does not match, a blocking check is not passed, a `BLOCKER` issue is open, or an automatic check has no evidence.
 
-## Direct stable (no beta)
+## Stable release walkthrough
 
-1. `python build_tools/promote_release.py prepare --stable <X.Y.Z>` sets `release.json` and `VERSION`. Commit and push; CI runs on that commit.
-2. Unsigned build, on the build host, with no signing material: `python build_tools/promote_release.py build --stable <X.Y.Z> --target <target> --unsigned`. It requires a clean checkout at the stable commit, compiles, attaches the installer and the WGMods archive, and runs the artifact suite. It writes unsigned evidence to `build/runs/<run>/evidence` and stops before signing. Nothing is stamped or promoted.
-3. Owner-controlled offline signing, automated: `python -B build_tools/sign_candidate.py prepare --run build/runs/<run>` on the build host copies the verified files to the configured signing directory (`<signing_root>/stable/<version>`). On the signing machine, `python -B build_tools/sign_candidate.py sign --candidate <signing_root>/stable/<version>` displays the candidate identity and requires you to type the exact confirmation phrase before the configured key is read. It signs with the existing `sign_release.py` and verifies both signatures against the trusted production key.
-4. Return and finalize, on the build host: `python -B build_tools/sign_candidate.py finalize --run build/runs/<run>` copies only `release.json.sig`, `SHA256SUMS.txt.sig`, `build-report.json` and `SHA256SUMS.txt` back into the run output, after checking every immutable artifact against the unsigned build. It then runs `promote_release.py finalize --stable <version> --target <target> --folder <run>/output`, which verifies everything again, writes the build stamp and promotes into `build/releases/stable/<version>`. The finalization names the artifact commit recorded in the unsigned evidence. The checkout may be a later commit only if the artifact commit is its ancestor and every file that differs is signing tooling, documentation or tests. Build inputs, the compiler and the installer must be unchanged. No detached checkout or worktree is needed.
-5. Write the validation record for the stable, bound to the artifact commit and the package digest.
-6. `python build_tools/promote_release.py check --stable <X.Y.Z> --record <file> --record-digest <full-sha256> --commit <sha> --digest <full-sha256>` runs the read-only gate.
-7. Request the approval with the `promotion-gate.yml` workflow, route `direct`, the complete digests and the record file. The approval happens in the protected `stable-release` environment, and it has no waiver.
-8. `python build_tools/promote_release.py publish --stable <X.Y.Z> --record <file> --target <target>` previews the assets and reports the approval state; a preview needs no approval. Then `--confirm v<X.Y.Z>@<digest>` publishes exactly those bytes, only with the fresh protected approval described below, and the remote asset digests are verified.
+`python -B build_tools/release.py status <X.Y.Z>` (read-only) always names the next step. **Auto** means the tool does it without authorization. **Owner** means a person decides or acts.
 
-### Stable publication authorization
+| # | Who | Where | Command or action |
+| --- | --- | --- | --- |
+| 1 | Owner | `develop` | `release.py prepare <X.Y.Z>` sets `release.json` and `VERSION` (Auto). Review the changelog, commit, push, open a pull request from `develop` to `main` and merge it once `validate` passes. That merge commit is the **artifact commit**. |
+| 2 | Auto | build host, clean checkout of the artifact commit on `main` | `release.py build <X.Y.Z> --target <target>`: compiles, attaches the Setup and the WGMods ZIP, runs the artifact suite and writes unsigned evidence. It needs no signing material. A valid build of the same commit and target is reused. |
+| 3 | Auto + Owner | build host, then the signing machine | `release.py sign <X.Y.Z>` copies the candidate to `signing_root` (Auto). On the signing machine, run `sign_candidate.py sign --candidate <signing_root>/stable/<X.Y.Z>`. The owner types the printed phrase; only then is the key read. When the build host is also the signing machine, `release.py sign <X.Y.Z> --confirm "<phrase>"` does this step. Back on the build host, run `release.py sign <X.Y.Z>` (or `resume`) to finalize and promote into `build/releases/stable/<X.Y.Z>` (Auto). An existing signed candidate is never signed again. |
+| 4 | Auto | build host | `release.py verify <X.Y.Z>` checks both signatures, the artifacts and the manifest. |
+| 5 | Auto | build host | `release.py validate <X.Y.Z> --run-suites --k2` drafts `build/validation/<X.Y.Z>/validation-record.md`. The draft includes CI and signature evidence, suite results bound to the commit, regional evidence, the isolated K2 run and the change impact. Valid evidence is reused. It never approves. |
+| 6 | Owner | `develop` | Complete the record: regional decisions, rows you tested, K2 state, `APPROVED`. Save it as `docs/releases/<X.Y.Z>-validation.md` and merge it to `main` (documentation only; the artifact commit is unchanged). |
+| 7 | Auto + Owner | build host | `release.py publish <X.Y.Z>` prints the single owner review and, when the record is complete, dispatches `promotion-gate.yml` once (Auto). It never publishes. |
+| 8 | Owner | GitHub | Approve the waiting `stable-release` deployment of that run. The approval is valid for 7 days. |
+| 9 | Auto | build host | `release.py publish <X.Y.Z> --approved` checks the approval and creates or reuses the draft. It checks the approval again, publishes, and verifies the published assets and tag. |
+| 10 | Owner | WGMods | Submit `Driftkings-<X.Y.Z>-WoT-<game>-Setup.zip` (the WGMods archive holds only the Setup) from the promoted folder, with the description, installation and moderator notes kept beside the release evidence (for 0.1.9: `..\Release_Evidence\Driftkings-0.1.9\`). |
 
-The owner gives two approvals: the offline signing phrase, and the protected `stable-release` environment approval. The environment approval is the final publication authorization. One policy applies to `release.py publish --approved` and to `promote_release.py publish --confirm`. Its rules (exact binding, eligible reviewer, seven-day freshness measured from the approval job start, recheck before the release is public) are in [AI_CONTEXT.md](../AI_CONTEXT.md), section 7. The token selects the bytes; it never replaces the approval.
+**Recovery.** `release.py resume <X.Y.Z>` re-observes, runs the next local step and reconciles drafts. It never publishes or dispatches. After an interruption during publication, `resume <X.Y.Z> --approved` continues on the same draft. Several drafts, a draft for another commit, or changed artifacts stop with the reason; nothing is deleted. A published release is never recreated or overwritten.
 
-With the release manager (`python -B build_tools/release.py …`):
+**Equivalent underlying commands** (supported, same rules): `promote_release.py prepare / build --unsigned / finalize / check / publish --stable X.Y.Z --record <file> --target T [--confirm <token>]` and `sign_candidate.py prepare / sign / finalize`. `publish --confirm` needs the same fresh protected approval. The authorization rules are in [AI_CONTEXT.md](../AI_CONTEXT.md), section 7. The combined `promote_release.py build` without `--unsigned` needs the private key on the build host and is not used for stables.
 
-- `status <version>` is read-only.
-- `publish <version>` never makes anything public. It prints one owner review: identity, record, regions, automatic checks, K2, change impact, limitations and open decisions. When the committed record evaluates clean, it dispatches `promotion-gate.yml` once. A dispatch requests an approval and never grants one. No second dispatch is made while a matching run waits, is approved, or was dispatched in the last 15 minutes.
-- `publish <version> --approved` publishes a stable with that approval.
-- `resume <version>` reconciles and runs local steps; it never publishes or dispatches. `resume <version> --approved` continues an authorized publication and recovers an existing matching draft. A published release is never overwritten.
-- Beta publication is unchanged: the beta gate run plus `--confirm <token>`. `--approved` is refused for a beta.
+**Change impact.** `validate` and the gate classify the changes since the newest published stable release. Documentation or version-only changes need no release. Release-manager, validation, K2 and test changes leave the runtime unaffected. Signing, publication, installer and updater changes need their rows and negative tests. Unknown paths get the full policy, and K2 is always required. Categories and the one relaxation: AI_CONTEXT section 7.
 
-**Change impact.** `validate` and the gate classify the changes since the newest published stable release. The categories and the single evaluator relaxation are in [AI_CONTEXT.md](../AI_CONTEXT.md), section 7. In short:
+## Beta (prerelease) workflow
 
-- Documentation or version-only changes need no release.
-- Release-manager, validation, K2 and test changes leave the runtime unaffected.
-- Signing, publication, installer and updater changes need their rows and negative tests.
-- Unknown paths get the full policy.
-- K2 is always required. Results stay `NOT TESTED` until someone tests them.
+1. Owner: `release.py prepare <X.Y.Z-beta.N>`, commit and push.
+2. Auto and Owner: `release.py build`, `sign` and `verify`, exactly as for a stable. The candidate is promoted into `build/releases/beta/<version>`.
+3. Owner: complete `docs/releases/<beta>-validation.md` (`release.py validate` drafts it).
+4. Owner: publish with `publish_release.py`. `release.py status` prints the exact command: `python -B build_tools/publish_release.py build/releases/beta/<version> --approval <approved record> --publish --live`. Run it from a clean checkout of the built commit, passing a copy of the approved record kept outside the tracked tree. It needs green CI and an unused tag, and it refuses stable releases. `--prerelease-k2-pending` accepts an open K2 row only with the documented owner exception.
 
-The combined `build --stable X.Y.Z --target T` without `--unsigned` still signs on the host with `--key` (default `release-signing.key`). It is the legacy route and needs the private seed on the build host, so it is not used for stable releases.
+The release manager does not publish betas: `promote_release.py --beta` is the beta-to-stable route below.
 
-## Beta candidates
+## Beta-to-stable (legacy route)
 
-1. Prepare and commit the beta identity in `build_data/release.json` (version and channel `beta`).
-2. Unsigned build: `python -B build_tools/promote_release.py build --beta <X.Y.Z-beta.N> --target <target> --unsigned`. It compiles, attaches the installer, runs the artifact suite and writes unsigned evidence. It takes no key.
-3. `python -B build_tools/sign_candidate.py prepare --run build/runs/<run>`, then `sign --candidate <signing_root>/beta/<version>` on the signing machine, then `finalize --run build/runs/<run>`.
-4. The finalize step promotes into `build/releases/beta/<version>` through the same verification. Publication of a beta still goes through its validation record and approval, as for any candidate.
+To publish a stable from an approved, published beta: `promote_release.py prepare / build / check / publish --beta <beta>`. The stable commit may differ from the beta only in permitted metadata, and the gate uses route `beta`. The direct stable walkthrough above is the normal route.
 
 ## Local signing configuration
 
@@ -67,15 +63,22 @@ Create `build_data/signing.local.json` on the signing machine only. It is git-ig
 
 Exit codes of `sign_candidate.py`: 0 success, 2 refused (the message says what is wrong or safe to retry), 3 cancelled by the owner.
 
-## Beta-backed stable (optional)
-
-1. Publish and test the beta as a prerelease, and record its validation.
-2. Prepare, build, check and publish with `--beta <beta>` in place of `--stable`. The stable commit must differ from the approved beta only in permitted metadata; the tool compares the two.
-3. Approve through the gate with route `beta`. The approval binds the complete artifacts digest.
-
 ## Frozen candidates
 
 A candidate is **STAGING** while it can still change, for example while an installer is attached. It becomes **FROZEN** once it is stamped or signed. A frozen candidate is never edited, rebuilt or repackaged. Publication only verifies and uploads its bytes.
+
+## Release tools
+
+| Tool | Role |
+| --- | --- |
+| `release.py` | Primary operator entry point (stable and beta build, signing, validation, stable publication). |
+| `sign_candidate.py sign` | Primary entry point on the signing machine. |
+| `publish_release.py` | Beta publication entry point; internal dependency for packaging checks, CI evidence and release creation. Refuses stables. |
+| `promote_release.py` | Required internal dependency (stable authorization, finalization, publication); supported legacy entry point, including the beta-to-stable route. |
+| `sign_release.py` | Required internal dependency; supported manual signing entry point. |
+| `validation_record.py` | Required internal dependency; supported `new` and `check` commands. |
+| `k2_validation.py`, `k2_schedule_worker.py`, `release_state.py`, `publication_state.py`, `run_retention.py` | Internal dependencies. Run retention through `compiler.py --retain-runs`. |
+| `update_release.py` | Retirement candidate: it rebuilds an existing release with the key on the host. It never replaces a published stable's assets. |
 
 ## Historical releases
 

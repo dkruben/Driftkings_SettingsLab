@@ -7,8 +7,8 @@ Authoritative technical context for AI development assistants (Claude Code, Code
 - **Purpose:** an interface modpack for World of Tanks: battle, hangar and aiming enhancements, vehicle markers and one settings panel.
 - **Repository:** `https://github.com/dkruben/Driftkings_SettingsLab` (GPL-3.0). Local workspace: `E:\Wot_Mods_\Drift_Kings_ModPack\Driftkings_SettingsLab`.
 - **Technologies:** client runtime in Python 2.7; build tooling in Python 3; Flash/ActionScript 3 libraries; Gameface UI in ES5 JavaScript (tests with Node 20); installer in Inno Setup 6.7.1 with a small C# helper.
-- **Public release:** **0.1.7 stable** for World of Tanks **2.4.2.0**. Published compatibility: **EU and NA validated**; ASIA and CN not validated for 0.1.7.
-- **Development:** the current unpublished test candidate is `0.1.8-rc.1`. It is not a publication candidate.
+- **Public release:** **0.1.9 stable** (`v0.1.9`, commit `14eade6e`) for World of Tanks **2.4.2.1**, published 2026-12-02 through the protected gate. Record `docs/releases/0.1.9-validation.md`: EU, ASIA and CN `SOURCE VERIFIED`; NA `OWNER WAIVER`; K2 `FIXED`. Earlier releases (0.1.7, 0.1.8) are historical.
+- **Development:** no unpublished candidate is current. The next candidate starts from `release.py status <version>` (section 4).
 
 ## 2. Approved architecture
 
@@ -48,9 +48,10 @@ All commands run from the repository root.
 | Unsigned stable build | `python -B build_tools/promote_release.py build --stable X.Y.Z --target T --unsigned` | No signing material. Compiles, attaches the installer, runs the artifact suite and writes unsigned evidence. Stops before signing. |
 | Signing automation | `python -B build_tools/sign_candidate.py prepare --run <run>` (build host), `sign --candidate <dir>` (signing machine, with confirmation), `finalize --run <run>` (build host) | Wraps `sign_release.py` and the existing finalization. Finalization accepts a later checkout only through the artifact-commit rule (ancestor, and only tooling, docs or tests differ). The key path comes only from the local `build_data/signing.local.json` or `DK_SIGNING_KEY`. See `docs/releases/README.md`. |
 | Offline signing (manual) | `python -B build_tools/sign_release.py <folder> --key <offline key file>` | The underlying signing step. The private key is never stored in the repository or on the build host. |
-| Release manager | `python -B build_tools/release.py status / prepare / build / sign / verify / validate / publish / resume <version>` | `status` is read-only. `publish` shows the owner review and requests the protected approval once; it never publishes. `publish --approved` publishes a stable with the fresh protected approval. `resume` never publishes; `resume --approved` continues an authorized publication. Beta: `publish --confirm <token>`. See section 7 and `docs/releases/README.md`. |
+| Release manager | `python -B build_tools/release.py status / prepare / build / sign / verify / validate / publish / resume <version>` | `status` is read-only. `publish` shows the owner review and requests the protected approval once; it never publishes. `publish --approved` publishes a stable with the fresh protected approval. `resume` never publishes; `resume --approved` continues an authorized publication. A beta is built and signed here, and published with `publish_release.py`; `status` prints the command. See `docs/releases/README.md`. |
 | Direct stable publication | `build_tools/promote_release.py prepare / build --unsigned / finalize / check / publish --stable X.Y.Z` | `build --unsigned` and `finalize` take no record. `check` and `publish` take `--record`. `publish --confirm <token>` needs the same fresh protected approval as `release.py publish --approved` (section 7). |
-| Optional beta publication | `build_tools/promote_release.py build / check / publish --beta X.Y.Z-beta.N` | Same gates as direct. Not required for stable. |
+| Beta publication | `python -B build_tools/publish_release.py build/releases/beta/<version> --approval <record> --publish --live` | Supported beta (prerelease) entry point; refuses stables. `release.py status` prints the exact command. |
+| Beta-to-stable (legacy) | `build_tools/promote_release.py build / check / publish --beta X.Y.Z-beta.N` | Stable from an approved, published beta. Same gates as direct. Not required for stable. |
 | Artifact tests | `python -B tests/run_python.py --suite artifacts --wotmod <path-to-WOTMOD>` | Explicit path. |
 | Build tests | `python -B tests/run_python.py --suite build` | About 810 tests. |
 | Runtime tests | `python -B tests/run_python.py --suite runtime` | About 787 tests. |
@@ -135,7 +136,7 @@ Other folders under `build/` are historical: `backups/`, `candidates/`, `diagnos
 - the approval came from a required reviewer of `stable-release`;
 - the approval is under 7 days old.
 
-The age is measured from the start of the approval job. This is a documented proxy: the approvals API has no time, and GitHub starts that job only after the approval. The approval is read again immediately before the draft becomes public. Unreadable or ambiguous evidence refuses. The legacy token selects the bytes and never replaces the approval. A preview needs no approval and publishes nothing. An existing matching draft is reused, and a published release is never overwritten. Beta publication keeps its own gate (`find_gate`) and the token.
+The age is measured from the start of the approval job. This is a documented proxy: the approvals API has no time, and GitHub starts that job only after the approval. The approval is read again immediately before the draft becomes public. Unreadable or ambiguous evidence refuses. The legacy token selects the bytes and never replaces the approval. A preview needs no approval and publishes nothing. An existing matching draft is reused, and a published release is never overwritten. A beta (prerelease) is published by `publish_release.py --approval <record> --publish`, which refuses stables. `promote_release.py --beta` is the legacy beta-to-stable route with its own gate (`find_gate`). `update_release.py` never replaces the assets of a published stable.
 
 **Change impact (`validation_record.change_impact`).** It compares the newest stable tag below the candidate that is a published, non-prerelease GitHub release with the candidate commit. A local or unpublished tag is never the base. Renames count both paths, deletions count, and unmatched paths are `unknown`.
 
@@ -169,7 +170,9 @@ Status: **PASS**, **PARTIAL**, **NOT TESTED**, **NOT APPLICABLE**.
 
 | Item | Status | Scope and commit | Limitation |
 | --- | --- | --- | --- |
-| Build suite | PASS | Current tree after `ead3fbbb` (about 555 tests, 2 skipped) | Historical skips need unavailable references. |
+| Build suite | PASS | Protected CI on `bff12143` (main and develop push runs) | Historical skips need unavailable references. |
+| Release manager lifecycle (simulated) | PASS | Synthetic keys and mocked GitHub: build, signing, finalization, validation and K2 evidence, owner review, approval request, approved publication, interruption and recovery (`tests/build/test_release_pipeline.py` and others) | The release-manager `--approved` route, its gate dispatch and a real K2 run await their first production use. |
+| v0.1.9 integrity (read-only) | PASS | 2026-12-02: `release.py status` and `verify`; all 11 public assets equal the local signed folder; tag `14eade6e` unchanged | Not rebuilt, re-signed or republished. |
 | Runtime suite | PASS | Current tree (787 tests) | Source tests; not a client run. |
 | Client identities | PASS | NA #999 (2664941) and EU #1000 (2664941) | The CT client is installed at `C:\Games\World_of_Tanks_CT` (#996). |
 | NA and EU consumed-resource equivalence | PASS | Source comparison of 13 Gameface resources, 8 SWCs and 1 vehicle-marker SWF | Equivalence of sources is not runtime validation. |
@@ -184,7 +187,7 @@ Status: **PASS**, **PARTIAL**, **NOT TESTED**, **NOT APPLICABLE**.
 | Corrected installer executable | NOT TESTED | — | Needs an authorised compile and an isolated run. |
 | Isolated install and uninstall | NOT TESTED | — | Only in an isolated Windows environment. |
 | Full updater run and rollback | NOT TESTED | — | Needs an isolated client copy. |
-| Real GitHub promotion gate | NOT TESTED | — | Requires owner dispatch. |
+| Real GitHub promotion gate | PASS | v0.1.9 direct route, approved by the `stable-release` reviewer, published through `promote_release.py publish` | Before the Phase 4 freshness policy; the next stable is its first use. |
 | Historical 0.1.7 artifacts | PARTIAL | Two artifact-suite checks skip (missing historical references) | Restore references to run them. |
 
 **Live client state (incident):** on 26 November 2026 the Setup installed the `0.1.8-rc.1` test WOTMOD into the live NA client (`mods\2.4.2.0\driftkings.wotmod`), appended `mods\configs\driftkings\installer\unins001.*`, and created a current-user uninstall entry. The owner has **not** authorised restoration or cleanup. Do not change this state without explicit owner authorisation.
@@ -215,7 +218,7 @@ These are recorded so that future work does not treat them as intended design:
 
 ### Statistics modernization development closeout (Phase 3D, 2026-12-02)
 
-**Frozen internal candidate.** The owner accepted `0.1.9-rc.1` on EU `2.4.2.0 #1007` and NA `2.4.2.0 #1010` within the exercised hangar scope. Package ID `driftkings.unified`, filename `driftkings.wotmod`, size 14,031,784 bytes, SHA-256 `18ef77901a8ffcc3e93e662d55b1781cd088df8df1a545ccf790091431850d21`. Build artifact `build/runs/20261202T000320Z-1ad8abe2/output/driftkings.wotmod`. Source baseline `a5732344` plus accepted Phase 1 working-tree changes and production statistics logging. The candidate version is package-only. Tracked release metadata remains `0.1.8`.
+**Frozen internal candidate.** The owner accepted `0.1.9-rc.1` on EU `2.4.2.0 #1007` and NA `2.4.2.0 #1010` within the exercised hangar scope. Package ID `driftkings.unified`, filename `driftkings.wotmod`, size 14,031,784 bytes, SHA-256 `18ef77901a8ffcc3e93e662d55b1781cd088df8df1a545ccf790091431850d21`. Build artifact `../Release_Evidence/archive/runs/20261202T000320Z-1ad8abe2/output/driftkings.wotmod` (archived; index in that folder). Source baseline `a5732344` plus accepted Phase 1 working-tree changes and production statistics logging. The candidate version is package-only. Tracked release metadata remains `0.1.8`.
 
 **Accepted automation.** Python 3 runtime and build 1,575 passed, 2 skipped. Windows Python 2.7 runtime 947 passed. Node frontend 32 passed. Packaged artifact tests 7 passed, 2 skipped. Total 2,561 passed, 4 skipped. Source skips were the installed-client test pinned to historical NA #999, whose skip message requests `DRIFTKINGS_NA_CLIENT`, and the descriptor test requiring a real POSIX `/proc/self/fd`. Artifact skips were the unavailable historical `0.1.8-beta.2` reference requested by `DK_TEST_REFERENCE_WOTMOD` and `build/reference/fase3c-*.wotmod`. Rerun accepted suites only after a relevant change or owner request.
 
@@ -544,7 +547,7 @@ The canonical snapshots at client revision 2672068 are EU #1011 (2.4.2.5544, `80
 
 EU #1011 native input evidence for the development profile covers ten reviewed reference paths, 13 Gameface inputs, eight SWCs with embedded SWF digests, and one native vehicle-marker SWF. No loose copies or versioned `res_mods` shadows were found for those assets. The carousel and BattleInfo bundles required updated injection anchors. The other 11 Gameface inputs matched their previous pins. The native marker moved teardown into `onDispose`, so the marker patch now selects the available lifecycle method and injects cleanup before native teardown. Selected Python and ActionScript dependencies matched across the EU, NA and ASIA snapshots, including the battle loading classes, marker classes, minimap entry, atlas constants, ribbons metadata, gun-marker factory and hangar presenter. Installed binary equivalence remains unverified beyond EU. The EU profile records technical input evidence for the internal candidate. Runtime validation and release approval remain pending.
 
-The internal development candidate is `build/runs/20261202T155425Z-4361e183/output/driftkings.wotmod` (0.1.9-rc.2, 14,032,243 bytes, SHA-256 `a6e735972cb5a50ec746cb3fd47560bb69279acc820e2e436d43556c899d9410`). The compiler verified 308 Python 2.7 modules and 35 components. All 13 packaged Gameface output hashes match the EU descriptors. The archive has the same 642 entry paths as 0.1.9-rc.1. Ignoring Python bytecode headers, changes are limited to package and Python version metadata, the two Gameface bundles and the native marker SWF. The first compilation stopped at the marker disposal hook before creating a WOTMOD. No installer or distribution archive was built.
+The internal development candidate is `../Release_Evidence/archive/runs/20261202T155425Z-4361e183/output/driftkings.wotmod` (archived; 0.1.9-rc.2, 14,032,243 bytes, SHA-256 `a6e735972cb5a50ec746cb3fd47560bb69279acc820e2e436d43556c899d9410`). The compiler verified 308 Python 2.7 modules and 35 components. All 13 packaged Gameface output hashes match the EU descriptors. The archive has the same 642 entry paths as 0.1.9-rc.1. Ignoring Python bytecode headers, changes are limited to package and Python version metadata, the two Gameface bundles and the native marker SWF. The first compilation stopped at the marker disposal hook before creating a WOTMOD. No installer or distribution archive was built.
 
 Automated validation recorded 629 build tests passed with 2 skipped, 947 runtime tests passed under each of Python 3 and Python 2.7, 32 frontend suites passed, and 7 artifact tests passed with 2 skipped. The skips cover a historical installed-client test, POSIX descriptor support and two unavailable historical artifact references. The installer payload tests exercised the `mods/2.4.2.1/` destination. Native installer execution and end-to-end updater validation remain pending.
 
