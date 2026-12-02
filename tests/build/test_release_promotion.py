@@ -100,6 +100,9 @@ class FakeContext(object):
         self.approvals = [dict(state='approved', user=dict(login='maintainer'))]
         self.environment = None
 
+    def stable_authorization(self, *binding):
+        return promotion.stable_authorization(self, *binding)   # as promotion.Context: the shared stable policy
+
     def asset(self, identifier, name, data):
         self.blobs[identifier] = data
         return dict(id=identifier, name=name, size=len(data))

@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from build_tools.compiler import version_contract
+from build_tools.compiler import override_version, version_contract
 from build_tools.validate_build_data import read_json, require
 
 RECORD_FOLDER = 'docs/releases'
@@ -97,6 +97,176 @@ IN_GAME = (
 )
 
 
+# ------------------------------------------------------------------------------------------------ change impact
+# Deterministic classification of the change between the previous stable release commit and the candidate commit.
+# It never sets a result: it only names the categories, the catalogue rows the change targets, and whether the
+# distributed runtime is provably unaffected. Mixed changes take every category; renamed files count under both
+# names; deleted files count; anything not matched is `unknown`, which targets the full catalogue.
+ALL_ROWS = tuple(name for name, _, _ in IN_GAME)
+IMPACT_CATEGORIES = {   # category: (affects the distributed product, targeted catalogue row prefixes)
+    'docs': (False, ()),
+    'version': (False, ()),               # only the VERSION literal, or only version/channel in release.json
+    'release-tooling': (False, ()),       # release manager, validation, K2 executor, tests: never in the product
+    'release-security': (False, ()),      # CI and promotion-gate workflows: negative tests, no runtime
+    'build-tooling': (True, ('',)),       # compiler and packaging: the product is rebuilt by it
+    'gameface': (True, ('ui.gameface', 'settings.', 'lobby.')),
+    'ui': (True, ('ui.flash', 'battle.')),
+    'runtime': (True, ('',)),
+    'updater': (True, ('install.', 'updater.', 'uninstall.', 'startup.')),
+    'signing': (True, ('updater.', 'install.upgrade')),
+    'native': (True, ('',)),
+    'unknown': (True, ('',)),
+}
+NEGATIVE_TEST_CATEGORIES = ('updater', 'signing', 'release-security')
+# Only modules that no product builder imports (test_release_authorization checks the import closure). Anything
+# the compiler, the installer builder, the signer or the publisher uses (publication_state, run_retention, ...) is
+# build tooling or signing, because it can change what is distributed.
+RELEASE_TOOLING = frozenset('build_tools/%s.py' % name for name in (
+    'release', 'release_state', 'validation_record', 'k2_validation', 'k2_schedule_worker'))
+# They sign, finalize, select and upload the distributed files: signing impact (updater rows, negative tests).
+PUBLICATION_TOOLS = frozenset('build_tools/%s.py' % name for name in (
+    'sign_release', 'sign_candidate', 'publish_release', 'promote_release', 'update_release'))
+VERSION_SOURCE = 'mod/res/scripts/client/driftkings/__init__.py'
+RELEASE_DATA = 'build_data/release.json'
+
+
+def path_category(path):
+    """The category of one repository path. Order matters: the most specific rule comes first."""
+    if path == 'licence':
+        return 'updater'                  # shown by the installer (LicenseFile)
+    if path.startswith('docs/') or (path.endswith('.md') and not path.startswith(('mod/', 'res/', 'installer/',
+                                                                                    'build_data/', 'build_tools/'))):
+        return 'docs'
+    if path.startswith('.github/'):
+        return 'release-security'
+    if path in PUBLICATION_TOOLS:
+        return 'signing'
+    if path in RELEASE_TOOLING or path.startswith('tests/'):
+        return 'release-tooling'
+    if path in ('build_tools/build_installer.py', 'build_tools/validate_installer_assets.py') or \
+            path.startswith('installer/'):
+        return 'updater'
+    if path == 'build_data/build_config.json' or path.startswith('build_data/patches/'):
+        return 'native'
+    if path == 'mod/res/scripts/client/driftkings/core/updater/signature.py':
+        return 'signing'
+    if path.startswith(('mod/res/scripts/client/driftkings/core/updater/', 'mod/res/gui/driftkings/updater/',
+                        'mod/res/gui/driftkings/windows-files/')):
+        return 'updater'
+    if path.startswith('mod/res/gui/gameface/'):
+        return 'gameface'
+    if path.startswith(('mod/res/gui/', 'flash_source/')):
+        return 'ui'
+    if path.startswith(('mod/', 'res/')):
+        return 'runtime'
+    if path.startswith(('build_tools/', 'build_data/')) or path in ('eslint.config.cjs', 'release.cmd', 'debug.cmd',
+                                                                     '.gitattributes'):
+        return 'build-tooling'
+    return 'unknown'
+
+
+def parse_name_status(output):
+    """(status, paths) from `git diff --name-status -M -z`; a rename or copy lists both paths."""
+    fields = [item for item in output.split('\0')]
+    changes, index = [], 0
+    while index < len(fields) and fields[index]:
+        status = fields[index]
+        count = 2 if status[:1] in ('R', 'C') else 1
+        paths = fields[index + 1:index + 1 + count]
+        if len(paths) != count or not all(paths):
+            raise ValueError('Unreadable change listing near %r' % status)
+        changes.append((status, tuple(paths)))
+        index += 1 + count
+    return changes
+
+
+def _version_only(path, read_base, read_head):
+    """True when a modified version file differs only by the version (and, for release.json, the channel)."""
+    try:
+        before, after = read_base(path), read_head(path)
+        if path == VERSION_SOURCE:
+            return override_version(before, '0.0.0') == override_version(after, '0.0.0')
+        import json
+        old, new = json.loads(before), json.loads(after)
+        for document in (old, new):
+            document.pop('version', None)
+            document.pop('channel', None)
+        return old == new
+    except (ValueError, KeyError, TypeError, OSError):
+        return False
+
+
+def classify_changes(changes, read_base=None, read_head=None):
+    """{category: sorted paths} for a list of (status, paths)."""
+    found = {}
+    for status, paths in changes:
+        for path in paths:
+            category = path_category(path)
+            if path in (VERSION_SOURCE, RELEASE_DATA) and status == 'M' and read_base and read_head:
+                category = 'version' if _version_only(path, read_base, read_head) else (
+                    'runtime' if path == VERSION_SOURCE else 'build-tooling')
+            elif path == VERSION_SOURCE:
+                category = 'runtime'
+            found.setdefault(category, set()).add(path)
+    return {category: sorted(paths) for category, paths in found.items()}
+
+
+def impact_summary(base, head, files):
+    """The requirements a classified change implies. Unperformed checks stay NOT TESTED whatever this says."""
+    categories = sorted(files)
+    product = any(IMPACT_CATEGORIES[name][0] for name in categories)
+    prefixes = {prefix for name in categories for prefix in IMPACT_CATEGORIES[name][1]}
+    rows = sorted(row for row in ALL_ROWS if any(row.startswith(prefix) for prefix in prefixes))
+    native = any(name in ('native', 'unknown') for name in categories)
+    release = product   # documentation, version or release-tooling only: the distributed product is unchanged
+    text = ('%s..%s: %s; %s' % (base[:12], head[:12], ', '.join(categories) or 'no change',
+                                'distributed product affected' if product else 'distributed runtime unaffected'))
+    return dict(base=base, head=head, categories=categories, files=files, productAffected=product,
+                runtimeUnaffected=not product and bool(categories), targetedRows=rows, releaseRequired=release,
+                negativeTests=any(name in NEGATIVE_TEST_CATEGORIES for name in categories),
+                regional=('current compatibility evidence for EU, NA, ASIA and CN' if native
+                          else 'existing regional policy'), k2Required=True, summary=text)
+
+
+def previous_release_commit(version, run_git, published):
+    """Commit of the newest stable tag below version that is a published stable GitHub release, or None.
+
+    run_git(*args) returns stdout or raises. published(tag) is True only for a published (not draft, not prerelease)
+    release of that tag; a local or unpublished tag is skipped, so the comparison base is a genuine release.
+    """
+    contract = version_contract()
+    candidate = contract.Version(version)
+    tags = []
+    for tag in run_git('tag', '--list', 'v*').split():
+        try:
+            parsed = contract.Version(tag[1:])
+        except ValueError:
+            continue
+        if not parsed.prerelease and parsed < candidate:
+            tags.append((parsed, tag))
+    for parsed, tag in sorted(tags, key=lambda item: item[0], reverse=True):
+        if published(tag) is True:
+            return run_git('rev-list', '-n', '1', tag).strip()
+    return None
+
+
+def change_impact(version, head, run_git, published=None):
+    """Impact of the candidate commit against the previous published stable release, or None when it cannot be
+    established (no published release, no way to check publication, unreadable history): the full policy applies."""
+    if published is None:
+        return None
+    try:
+        base = previous_release_commit(version, run_git, published)
+        if not base or not head:
+            return None
+        listing = run_git('-c', 'core.quotepath=false', 'diff', '--name-status', '-M', '-z', base, head)
+        files = classify_changes(parse_name_status(listing), lambda path: run_git('show', '%s:%s' % (base, path)),
+                                 lambda path: run_git('show', '%s:%s' % (head, path)))
+    except Exception:   # any unreadable history: unknown impact, so the full policy applies and nothing is relaxed
+        return None
+    return impact_summary(base, head, files)
+
+
 def record_path(version, root=ROOT):
     return root / RECORD_FOLDER / (version + '-validation.md')
 
@@ -117,15 +287,17 @@ def in_game_header(regions):
 
 def render(version='<versão-beta>', target='<versão-stable>', commit='<commit-completo>', game='<versão-do-wot>',
            package='<sha256-do-driftkings.wotmod>', automated=None, region_builds=None, region_evidence=None,
-           issues=()):
+           issues=(), notes=None):
     """A blank record: every result starts NOT TESTED and the decision starts PENDING.
 
     automated: {check id: (result, evidence)} for the automatic rows that were actually run.
     region_builds: {region: client build text} for the regional table; decisions always stay as the default.
     region_evidence: {region: environment and evidence text}; it never changes a decision.
+    notes: {in-game row id: note}; results stay NOT TESTED.
     issues: known-issue rows (id, severity, state, verification, description); an empty list keeps the table empty.
     """
     automated, region_builds, region_evidence = automated or {}, region_builds or {}, region_evidence or {}
+    notes = notes or {}
     identity = (('Versão', version), ('Estável alvo', target), ('Commit', commit), ('Tag', 'v' + version),
                 ('Versão do WoT', game), ('SHA-256 do pacote', package))
     decision = (('Decisão', PENDING), ('Aprovado por', '<nome>'), ('Data', '<AAAA-MM-DD>'),
@@ -145,7 +317,7 @@ def render(version='<versão-beta>', target='<versão-stable>', commit='<commit-
                                                     for name, text in AUTOMATED])
     lines += ['', '## Testes em jogo', '']
     lines += table(in_game_header(regions), [(name, 'YES' if blocking else 'NO', text) +
-                                                (NOT_TESTED,) * len(regions) + ('-',)
+                                                (NOT_TESTED,) * len(regions) + (notes.get(name, '-'),)
                                                 for name, blocking, text in IN_GAME])
     lines += ['', '## Problemas conhecidos', ''] + table(SECTIONS['Problemas conhecidos'], tuple(issues))
     lines += ['', '## Aprovação final', ''] + table(SECTIONS['Aprovação final'], decision)
@@ -213,11 +385,17 @@ def k2_prerelease_exception_documented(description):
     return PRERELEASE_K2_MARKER in description and 'Motivo:' in description and 'Data da autorização:' in description
 
 
-def evaluate(text, version, target=None, commit=None, prerelease_k2=False):
+def evaluate(text, version, target=None, commit=None, prerelease_k2=False, impact=None):
     """Return the approved summary of a record, or raise ValueError listing every reason it does not pass.
 
     prerelease_k2=True accepts an OPEN K2 row only with the documented prerelease exception (beta publication).
     Stable promotion never passes it.
+
+    impact: a change_impact() result. The single relaxation it can grant: when it is bound to this record's commit
+    and proves the distributed runtime unaffected (only documentation, version, release-tooling or release-security
+    paths changed since the previous stable release), a production record needs no runtime-verified realm, provided
+    every one of EU, NA, ASIA and CN is SOURCE VERIFIED with the candidate digest. In-game rows then need no result;
+    they stay as recorded. Every other requirement (automatic checks, K2, issues, approval) is unchanged.
     """
     tables = parse(text)
     problems = []
@@ -255,7 +433,10 @@ def evaluate(text, version, target=None, commit=None, prerelease_k2=False):
     runtime = RUNTIME_VERIFIED if production else VALIDATED
     validated = [name for name in expected_regions if regions[name][1] in (runtime, OWNER_WAIVER)]
     source_verified = [name for name in expected_regions if regions[name][1] == SOURCE_VERIFIED]
-    if not validated:
+    relaxed = (production and impact is not None and impact.get('runtimeUnaffected') is True and commit is not None
+               and impact.get('head') == commit == recorded and not validated
+               and set(source_verified) == set(expected_regions))
+    if not validated and not relaxed:
         problems.append('At least one runtime-verified production realm is required' if production
                         else 'No region is marked VALIDATED')
     accounted = set(validated + source_verified) | {
@@ -362,7 +543,9 @@ def evaluate(text, version, target=None, commit=None, prerelease_k2=False):
                 approvedOn=approval['Data'], validatedRegions=validated,
                 notValidatedRegions=[name for name in expected_regions if name not in validated + source_verified],
                 **({'sourceVerifiedRegions': source_verified} if production else {}),
-                knownIssues=sorted(name for name, issue in issues.items() if issue[1] != 'FIXED'))
+                knownIssues=sorted(name for name, issue in issues.items() if issue[1] != 'FIXED'),
+                **({'impactRelaxation': 'runtime unaffected since %s; all realms source verified' % impact['base']}
+                   if relaxed else {}))
 
 
 def stable_target(version):

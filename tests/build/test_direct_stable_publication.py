@@ -196,7 +196,7 @@ class DirectCommandTests(StableBuildCase):
         self.context.compile = Mock(side_effect=AssertionError('publication never rebuilds'))
         self.context.git = lambda *args: STABLE_COMMIT if args[0] == 'rev-parse' else ''
         with patch.object(promotion, 'print_results'), patch('builtins.print'):
-            with self.assertRaisesRegex(ValueError, 'No approved'):
+            with self.assertRaisesRegex(ValueError, 'publication refuses'):
                 promotion.run_publish(self.context, self.arguments(record, confirm='x'))
         self.context.compile.assert_not_called()
         self.assertEqual(self.context.created, [])
@@ -238,3 +238,130 @@ class DirectCommandTests(StableBuildCase):
             with self.assertRaisesRegex(ValueError, 'not the package the validation record approved'):
                 promotion.run_publish(self.context, self.arguments(record))
         self.context.compile.assert_not_called()
+
+
+class LegacyAndUnifiedAuthorizationTests(StableBuildCase):
+    """promote_release.py publish --confirm and release.py enforce the same stable authorization policy."""
+
+    def setUp(self):
+        super().setUp()
+        import time
+        from build_tools import release
+        self.release = release
+        self.context = DirectContext()
+        self.record_text = direct_record(package='d' * 64)
+        self.record_path = self.write_record(self.record_text)
+        self.binding = (STABLE, STABLE_COMMIT, promotion.artifacts_digest_full(self.folder),
+                        promotion.record_digest(self.record_text))
+        self.context.gate = dict(workflow_runs=[dict(
+            id=7, run_number=3, display_title=promotion.direct_gate_title(*self.binding), head_branch='main',
+            html_url='https://gate/7', path=promotion.GATE_PATH, event='workflow_dispatch', status='completed',
+            conclusion='success', repository=dict(full_name=self.context.repository))])
+        self.started = time.time() - 3600
+        self.set_jobs(self.started)
+        self.context.approvals = [dict(state='approved', user=dict(login='maintainer'),
+                                       environments=[dict(name=promotion.GATE_ENVIRONMENT)])]
+        self.context.environment = dict(protection_rules=[dict(type='required_reviewers', reviewers=[
+            dict(type='User', reviewer=dict(login='maintainer'))])])
+        self.context.git = lambda *args: STABLE_COMMIT if args[0] == 'rev-parse' else ''
+        promotion.write_build_stamp(self.folder, STABLE_COMMIT)
+
+    def write_record(self, text):
+        handle = tempfile.NamedTemporaryFile('w', suffix='-validation.md', delete=False, encoding='utf-8')
+        handle.write(text)
+        handle.close()
+        self.addCleanup(os.unlink, handle.name)
+        return Path(handle.name)
+
+    def set_jobs(self, started):
+        import time
+        self.context.jobs = [dict(name=promotion.GATE_VALIDATE_JOB, conclusion='success'),
+                             dict(name=promotion.GATE_JOB, conclusion='success',
+                                  started_at=started and time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(started)))]
+
+    def arguments(self, confirm=None, waive=False):
+        return types.SimpleNamespace(beta=None, stable=STABLE, record=str(self.record_path), target='eu1011',
+                                     key=None, commit=None, confirm=confirm, waive_environment_review=waive)
+
+    def token(self):
+        return promotion.publication_token('v' + STABLE, promotion.sha(self.folder / 'SHA256SUMS.txt'))
+
+    def legacy(self, confirm='token', waive=False):
+        with patch.object(promotion, 'print_results'), patch('builtins.print'):
+            promotion.run_publish(self.context, self.arguments(self.token() if confirm == 'token' else confirm, waive))
+
+    def unified(self):
+        facts = dict(version=STABLE, commit=STABLE_COMMIT, artifactsDigest=self.binding[2],
+                     recordSha256=self.binding[3], decision='APPROVED')
+        try:
+            return self.release.authorize(self.context, facts, {})['status']
+        except self.release.ReleaseError:
+            return 'refused'
+
+    def scenarios(self):
+        import time
+        old = time.time() - promotion.APPROVAL_WINDOW - 60
+        yield 'fresh', lambda: None, True
+        yield 'expired', lambda: self.set_jobs(old), False
+        yield 'wrong reviewer', lambda: setattr(self.context, 'approvals', [dict(
+            state='approved', user=dict(login='intruder'), environments=[dict(name=promotion.GATE_ENVIRONMENT)])]), False
+        yield 'pending', lambda: self.context.gate['workflow_runs'][0].update(status='waiting', conclusion=None), False
+        yield 'no start time', lambda: self.set_jobs(None), False
+        yield 'validate job failed', lambda: self.context.jobs[0].update(conclusion='failure'), False
+        yield 'another digest', lambda: self.context.gate['workflow_runs'][0].update(
+            display_title=promotion.direct_gate_title(STABLE, STABLE_COMMIT, 'e' * 64, self.binding[3])), False
+        yield 'another workflow file', lambda: self.context.gate['workflow_runs'][0].update(
+            path='.github/workflows/other.yml'), False
+        yield 'unreadable listing', lambda: setattr(self.context, 'gate', None), False
+
+    def test_both_paths_accept_and_refuse_the_same_evidence(self):
+        for label, change, accepted in self.scenarios():
+            with self.subTest(label):
+                self.setUp()
+                change()
+                self.assertEqual(self.unified() == 'approved', accepted)
+                if accepted:
+                    self.legacy()
+                    self.assertEqual(self.context.published, [9])
+                else:
+                    with self.assertRaisesRegex(ValueError, 'fresh protected approval|cannot|unreadable|no start'):
+                        self.legacy()
+                    self.assertEqual((self.context.created, self.context.published), ([], []))
+
+    def test_the_legacy_token_needs_the_approval_and_a_waiver_is_refused(self):
+        self.set_jobs(1)                                              # long expired
+        with self.assertRaisesRegex(ValueError, 'fresh protected approval'):
+            self.legacy()
+        with self.assertRaisesRegex(ValueError, 'no waiver'):
+            self.legacy(waive=True)
+        self.assertEqual(self.context.created, [])
+
+    def test_legacy_preview_needs_no_approval_and_publishes_nothing(self):
+        self.context.gate = dict(workflow_runs=[])
+        self.legacy(confirm=None)
+        self.assertEqual((self.context.created, self.context.published), ([], []))
+        provenance = json.loads((self.folder / promotion.PROVENANCE).read_text(encoding='utf-8'))
+        self.assertEqual(provenance['gate']['status'], 'missing')
+
+    def test_legacy_rechecks_before_public_and_the_draft_stays_recoverable(self):
+        original = self.context.publish_draft
+        checks = []
+        real = promotion.stable_authorization
+
+        def counted(context, *binding):
+            checks.append(binding)
+            if len(checks) == 2:
+                self.set_jobs(1)                                      # expires between draft and publication
+            return real(context, *binding)
+        with patch.object(promotion, 'stable_authorization', counted):
+            with self.assertRaisesRegex(ValueError, 'fresh protected approval'):
+                self.legacy()
+        self.assertEqual(len(self.context.created), 1)
+        self.assertEqual(self.context.published, [])
+        self.assertTrue(self.context.releases[-1]['draft'])
+        self.assertEqual(checks[0], self.binding)
+        self.set_jobs(self.started)
+        self.context.publish_draft = original
+        self.legacy()                                                  # the existing draft is reused, not recreated
+        self.assertEqual(len(self.context.created), 1)
+        self.assertEqual(self.context.published, [9])

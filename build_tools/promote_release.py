@@ -24,6 +24,7 @@ is the promotion.json release asset: the updater rejects unknown fields, so it m
 import argparse
 import base64
 import binascii
+import calendar
 import hashlib
 import json
 from pathlib import Path
@@ -32,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -149,6 +151,10 @@ class Context(object):
 
     def viewer(self):
         return self.query('user')['login']
+
+    def stable_authorization(self, version, commit, inventory_digest, record_sha256):
+        """The protected approval of this exact stable candidate (see stable_authorization)."""
+        return stable_authorization(self, version, commit, inventory_digest, record_sha256)
 
 
 def stable_folder(stable):
@@ -595,8 +601,21 @@ def read_record_file(path):
     return text
 
 
-def check_direct_record(text, identity):
-    summary = evaluate(text, identity['stable'], identity['stable'], commit=identity['commit'])
+def published_stable(query, repository):
+    """published(tag) for change_impact: True only for a published, non-prerelease GitHub release of the tag."""
+    def published(tag):
+        found = query('repos/%s/releases/tags/%s' % (repository, tag), True)
+        return bool(found) and found.get('tag_name') == tag and not found.get('draft') and not found.get('prerelease')
+    return published
+
+
+def check_direct_record(text, identity, run_git=None, published=None):
+    """The record against the evaluator. The change impact is recomputed here from git history and the published
+    releases, never read from the record, so the single runtime-unaffected relaxation cannot be claimed by editing
+    the record."""
+    from build_tools.validation_record import change_impact
+    impact = change_impact(identity['stable'], identity['commit'], run_git, published) if run_git else None
+    summary = evaluate(text, identity['stable'], identity['stable'], commit=identity['commit'], impact=impact)
     summary['path'] = 'explicit record'
     summary['sha256'] = hashlib.sha256(text.encode('utf-8')).hexdigest()
     summary['evidenceCommit'] = identity['commit']
@@ -614,7 +633,8 @@ def preflight_direct(context, stable, commit, text=None, resume=False):
         ('slot', ('identity',), lambda: check_slot(context, state['identity'], resume)),
     ]
     if text is not None:
-        checks.insert(1, ('record', ('identity',), lambda: check_direct_record(text, state['identity'])))
+        checks.insert(1, ('record', ('identity',), lambda: check_direct_record(
+            text, state['identity'], context.git, published_stable(context.query, context.repository))))
     return state, run_checks(state, checks)
 
 
@@ -700,6 +720,136 @@ def find_gate(context, beta, commit, digest, waive, title=None, direct=False):
     require(not environment_protected(context),
             '%s has required reviewers, so it cannot be waived. ' % GATE_ENVIRONMENT + missing % (GATE_WORKFLOW, digest))
     return dict(run=None, approvedBy=[], status='waived')
+
+
+# ------------------------------------------------------------------------ stable publication authorization
+# The one policy for every stable publication, used by promote_release.py publish and by build_tools/release.py.
+GATE_PATH = '.github/workflows/' + GATE_WORKFLOW
+GATE_VALIDATE_JOB = 'Validate promotion'
+APPROVAL_WINDOW = 7 * 24 * 3600      # an approval authorizes publication for seven days after it was granted
+CLOCK_SKEW = 300
+GATE_MAX_PAGES = 5
+
+
+class AuthorizationUnreadable(ValueError):
+    """The approval evidence cannot be read or is ambiguous: publication refuses (fail closed)."""
+
+
+def _utc(text):
+    return calendar.timegm(time.strptime(text, '%Y-%m-%dT%H:%M:%SZ'))
+
+
+def gate_runs(context, title):
+    """Every dispatched promotion-gate run of this repository and workflow file on main whose run-name is title."""
+    found = []
+    for page in range(1, GATE_MAX_PAGES + 1):
+        data = context.query('repos/%s/actions/workflows/%s/runs?event=workflow_dispatch&per_page=100&page=%d'
+                             % (context.repository, GATE_WORKFLOW, page))
+        items = (data or {}).get('workflow_runs')
+        if not isinstance(items, list):
+            raise AuthorizationUnreadable('The promotion gate run listing is unreadable; publication refuses')
+        found.extend(items)
+        if len(items) < 100:
+            break
+    else:
+        raise AuthorizationUnreadable('The promotion gate run listing exceeds %d pages; the approval cannot be '
+                                      'established' % GATE_MAX_PAGES)
+    return [run for run in found if run.get('display_title') == title and run.get('path') == GATE_PATH
+            and run.get('head_branch') == STABLE_BRANCH and run.get('event') == 'workflow_dispatch'
+            and (run.get('repository') or {}).get('full_name') == context.repository]
+
+
+def required_reviewers(context):
+    environment = context.query('repos/%s/environments/%s' % (context.repository, GATE_ENVIRONMENT), True)
+    reviewers = set()
+    for rule in (environment or {}).get('protection_rules', []):
+        if rule.get('type') == 'required_reviewers':
+            reviewers |= {item['reviewer']['login'] for item in rule.get('reviewers', [])
+                          if item.get('type') == 'User' and (item.get('reviewer') or {}).get('login')}
+    if not reviewers:
+        raise AuthorizationUnreadable('%s has no required reviewer; a protected approval cannot exist, publication '
+                                      'refuses' % GATE_ENVIRONMENT)
+    return reviewers
+
+
+def stable_authorization(context, version, commit, inventory_digest, record_sha256, now=None):
+    """The protected approval of this exact stable candidate, re-derived from GitHub every time. Never cached.
+
+    Binding: the run-name (route direct, version, artifact commit, full SHA256SUMS.txt digest, full record digest),
+    this repository, the promotion-gate.yml file, the main branch and a workflow_dispatch event. Both gate jobs
+    must have succeeded exactly once, and a required reviewer of stable-release must have approved it.
+
+    Freshness (seven days) is measured from the start of the "Environment approval" job. This is a documented proxy:
+    GitHub starts that job only after the environment approval is granted, and the approvals API carries no time.
+
+    Returns {status: approved | pending | expired | rejected | missing, ...}. Raises AuthorizationUnreadable when
+    the evidence is unreadable or ambiguous.
+    """
+    if not (commit and inventory_digest and record_sha256):
+        return dict(status='missing', reason='candidate or validation record not established')
+    now = time.time() if now is None else now
+    title = direct_gate_title(version, commit, inventory_digest, record_sha256)
+    try:
+        reviewers = required_reviewers(context)
+        runs = gate_runs(context, title)
+        waiting = [run for run in runs if run.get('status') != 'completed']
+        if waiting:
+            run = max(waiting, key=lambda item: item['run_number'])
+            return dict(status='pending', run=run.get('html_url'), title=title,
+                        reason='a matching gate run is %s; approve it in %s' % (run.get('status'), GATE_ENVIRONMENT))
+        succeeded = [run for run in runs if run.get('conclusion') == 'success']
+        if not succeeded:
+            return dict(status='rejected' if runs else 'missing', title=title,
+                        reason=('the matching gate run did not succeed (rejected, failed or cancelled)' if runs
+                                else 'no gate run for this exact candidate and record'))
+        run = max(succeeded, key=lambda item: item['run_number'])
+        jobs = context.query('repos/%s/actions/runs/%s/jobs' % (context.repository, run['id'])).get('jobs') or []
+        named = {}
+        for job in jobs:
+            named.setdefault(job.get('name'), []).append(job)
+        for name in (GATE_VALIDATE_JOB, GATE_JOB):
+            if len(named.get(name, [])) != 1 or named[name][0].get('conclusion') != 'success':
+                return dict(status='rejected', run=run['html_url'], title=title,
+                            reason='gate job "%s" did not succeed exactly once' % name)
+        started = named[GATE_JOB][0].get('started_at')
+        if not started:
+            raise AuthorizationUnreadable('The approval job has no start time; freshness cannot be established')
+        approvals = context.query('repos/%s/actions/runs/%s/approvals' % (context.repository, run['id']))
+        if not isinstance(approvals, list):
+            raise AuthorizationUnreadable('The approval history of %s is unreadable' % run['html_url'])
+    except AuthorizationUnreadable:
+        raise
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as error:
+        raise AuthorizationUnreadable('The protected approval cannot be read (%s); publication refuses' % error)
+    relevant = [item for item in approvals
+                if any(env.get('name') == GATE_ENVIRONMENT for env in item.get('environments') or ())]
+    if any(item.get('state') != 'approved' for item in relevant):
+        return dict(status='rejected', run=run['html_url'], title=title, reason='the environment review was rejected')
+    approvers = sorted({(item.get('user') or {}).get('login') for item in relevant} & reviewers)
+    if not approvers:
+        return dict(status='rejected', run=run['html_url'], title=title,
+                    reason='no required reviewer of %s approved this run' % GATE_ENVIRONMENT)
+    try:
+        approved_at = _utc(started)
+    except ValueError:
+        raise AuthorizationUnreadable('The approval job start time is unreadable: %s' % started)
+    if approved_at - now > CLOCK_SKEW:
+        raise AuthorizationUnreadable('The approval time lies in the future; publication refuses')
+    result = dict(run=run['html_url'], runId=run['id'], approvedBy=approvers, approvedAt=started, title=title,
+                  freshness='approval job start time (proxy; the approvals API has no time)')
+    if now - approved_at > APPROVAL_WINDOW:
+        return dict(result, status='expired', reason='approved at %s, more than seven days ago' % started)
+    return dict(result, status='approved')
+
+
+def require_authorized(result, version):
+    """The approved result, or ValueError naming why publication refuses."""
+    if not result or result.get('status') != 'approved':
+        raise ValueError('No approved, fresh protected approval of this exact candidate %s (%s: %s); publication '
+                         'refuses. Request one with the promotion gate (release.py publish %s).'
+                         % (version, (result or {}).get('status', 'missing'), (result or {}).get('reason', '-'),
+                            version))
+    return result
 
 
 def provenance(context, state, gate, folder, promoter):
@@ -892,11 +1042,20 @@ def run_publish(context, args):
         require_target_identity(report, args.target)
     require_build_stamp(folder, commit)
     digest = artifacts_digest(folder)
-    if getattr(args, 'stable', None):
-        title = direct_gate_title(identity['stable'], commit, artifacts_digest_full(folder),
-                                  record_digest(read_record_file(args.record)))
-        gate = find_gate(context, route_label(args), commit, digest, args.waive_environment_review, title=title,
-                         direct=True)
+    direct = bool(getattr(args, 'stable', None))
+    if direct:
+        # The single stable policy: exact binding, eligible reviewer, seven-day freshness. A preview reports the
+        # state and needs no approval; any execution requires it, before the draft and again before it is public.
+        require(not args.waive_environment_review, 'The direct stable route needs an approved environment run; it '
+                                                   'has no waiver')
+        binding = (identity['stable'], commit, artifacts_digest_full(folder), record_digest(read_record_file(args.record)))
+        if args.confirm is None:
+            try:
+                gate = context.stable_authorization(*binding)
+            except ValueError as error:
+                gate = dict(status='unreadable', reason=str(error))
+        else:
+            gate = require_authorized(context.stable_authorization(*binding), identity['stable'])
     else:
         title = gate_title(args.beta, commit, artifacts_digest_full(folder))
         gate = find_gate(context, route_label(args), commit, digest, args.waive_environment_review, title=title)
@@ -914,6 +1073,8 @@ def run_publish(context, args):
     release = find_draft(context, identity['tag'])
     require(release['target_commitish'] == commit, 'The draft targets another commit; remove it first')
     verify_remote_assets(context, release, files)
+    if direct:
+        require_authorized(context.stable_authorization(*binding), identity['stable'])   # recheck before public
     context.publish_draft(release)
     require_published(context, release, identity, files)
     print('Published %s from %s; route %s.' % (identity['tag'], commit[:12], route_label(args)))
