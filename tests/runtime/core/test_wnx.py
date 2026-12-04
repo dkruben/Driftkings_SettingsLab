@@ -46,6 +46,42 @@ class WnxTests(RuntimeTest):
             self.api.set_reference({'data': {}})
         self.assertEqual(self.api.get_expected(1), self.expected)
 
+    def test_account_assistance_requires_radio_and_track_only(self):
+        self.api.set_reference({'data': {'1': self.expected}})
+        stats = dict(battles=1, damage_dealt=1000, frags=1, spotted=1)
+        tanks = [dict(tank_id=1, statistics=stats)]
+        for radio, track in ((0, 0), (200, 0), (0, 100), (200, 100)):
+            stats.update(radio_assisted_damage=radio, track_assisted_damage=track,
+                         stun_assisted_damage=5000, smoke_assisted_damage=5000,
+                         inspire_assisted_damage=5000)
+            score = self.api.calculate(1000, 1, 1, radio + track, self.expected, overall=True)
+            self.assertEqual(self.api.account_from_tanks(tanks, 1), score)
+            del stats['stun_assisted_damage']
+            self.assertEqual(self.api.account_from_tanks(tanks, 1), score)
+        for key in ('radio_assisted_damage', 'track_assisted_damage'):
+            valid = stats.pop(key)
+            self.assertIsNone(self.api.account_from_tanks(tanks, 1))
+            for invalid in (-1, 'bad', float('nan'), True):
+                stats[key] = invalid
+                self.assertIsNone(self.api.account_from_tanks(tanks, 1))
+            stats[key] = valid
+
+    def test_mixed_account_weights_expected_values_and_excludes_spg_stun(self):
+        spg = dict(damage=800, frags=.7, spots=.5, assist=120)
+        self.api.set_reference({'data': {'1': self.expected, '2': spg}})
+        tanks = [
+            dict(tank_id=1, statistics=dict(battles=2, damage_dealt=2000, frags=2, spotted=2,
+                                           radio_assisted_damage=400, track_assisted_damage=200)),
+            dict(tank_id=2, statistics=dict(battles=8, damage_dealt=6400, frags=6, spotted=4,
+                                           radio_assisted_damage=0, track_assisted_damage=0,
+                                           stun_assisted_damage=16000))]
+        expected = dict((key, 2 * self.expected[key] + 8 * spg[key]) for key in spg)
+        self.assertEqual(self.api.calculate(8400, 8, 6, 16600, expected, overall=True), 3484)
+        self.assertEqual(self.api.account_from_tanks(tanks, 10), 1212)
+        self.assertIsNone(self.api.account_from_tanks(tanks, 11))
+        self.api.set_reference({'data': {'1': self.expected}})
+        self.assertIsNone(self.api.account_from_tanks(tanks, 10))
+
     def test_official_adapter_validates_envelope_and_every_row(self):
         row = dict(tank_id=1, expected_damage=1000, expected_frags=.8,
                    expected_spots=.9, expected_assistance=0, is_fallback=True)
@@ -58,6 +94,8 @@ class WnxTests(RuntimeTest):
         document = self.api.normalize_reference(encode(valid), minimum=1)
         self.assertEqual(document['data']['1'], dict(self.expected, assist=0))
         self.assertEqual(document['metadata']['fallback_vehicle_ids'], [1])
+        self.assertEqual(document['metadata']['assistance_policy'], 'radio-track-sum-v1')
+        self.assertIs(document['metadata']['assistance_policy_verified'], False)
         self.assertEqual(document['metadata']['publisher_response_timestamp'], meta['updated'])
         self.assertNotIn('publisher_revision', document['metadata'])
         self.assertEqual(len(document['metadata']['raw_sha256']), 64)
@@ -122,12 +160,11 @@ class WnxTests(RuntimeTest):
             self.assertAlmostEqual(value, expected)
         self.assertEqual([self.api.calculate_overall(records) for records in groups], reference['overall'])
 
-    def test_tomato_gradient_matches_published_javascript(self):
+    def test_tomato_wn8_gradient_matches_published_javascript(self):
         colors = self.load('common.utils.colorratting')
         self.assertEqual(colors.color_tables[3]['ScaleColor'], 'Tomato.gg')
         for record in self.reference['colors']:
-            for metric in ('wn8', 'wnx'):
-                self.assertEqual(colors.getStatisticColor(metric, record['value'], 3), record[metric])
+            self.assertEqual(colors.getStatisticColor('wn8', record['value'], 3), record['wn8'])
         self.assertEqual(colors.getStatisticColor('wnx', None, 3), '#CCCCCC')
 
     def test_existing_palettes_can_color_a_real_wnx_value(self):
@@ -163,7 +200,17 @@ class WnxTests(RuntimeTest):
         vehicle = module(intCD=1, level=8, type='heavyTank', name='tank', shortUserName='Tank',
                          isPremium=False, nationName='germany', descriptor=module(maxHealth=1500))
         values = api['collect'](vehicle)
-        self.assertEqual(values['wnx'], int(math.floor(self.api.calculate(1000, 1, 1, 350, self.expected) + .5)))
+        score = int(math.floor(self.api.calculate(1000, 1, 1, 300, self.expected) + .5))
+        self.assertEqual(values['wnx'], score)
+        self.assertEqual(values['avgStun'], 50)
+        values['_wnx_identity'] = (self.expected, self.api.FORMULA_ID, 'radio-track-stun-sum-v1')
+        values['_wnx_assistance'] = 350
+        values['wnx'] = int(math.floor(self.api.calculate(1000, 1, 1, 350, self.expected) + .5))
+        self.assertNotEqual(values['wnx'], score)
+        api['update_wnx'](values, vehicle.intCD)
+        self.assertEqual(values['wnx'], score)
+        self.assertEqual(values['_wnx_identity'][2], 'radio-track-sum-v1')
+        self.assertEqual(values['avgStun'], 50)
 
         stats.getBattlesCountVer2 = lambda: 8
         self.assertIsNone(api['collect'](vehicle)['wnx'])

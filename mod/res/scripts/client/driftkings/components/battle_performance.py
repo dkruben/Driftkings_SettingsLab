@@ -188,7 +188,7 @@ class BattleEfficiency(object):
         self._stats.update(dict(zip(['wn8', 'xwn8', 'eff', 'xeff', 'xte', 'dmg', 'diff'], result)))
         self._stats['wn8effd'] = g_calculator.damage_efficiency(self._stats['damage'])
         self._stats['wnx'] = calculate_wnx(self._stats['damage'], self._stats['frags'],
-            self._stats['spotted'], self._stats.get('assist', 0) + self._stats.get('stun', 0),
+            self._stats['spotted'], self._stats['assist'],
             get_wnx_expected(g_calculator.vehCD))
         self._colors['wnx'] = None
         self.updateFormatString()
@@ -348,9 +348,8 @@ def make_results_payload(battle_results):
     result_values = dict(zip(RESULT_KEYS, values))
     result_values['wn8effd'] = calculator.damage_efficiency(summary.damageDealt)
     assistance = getattr(summary, 'damageAssisted', None)
-    stun = getattr(summary, 'damageAssistedStun', None)
     result_values['wnx'] = calculate_wnx(summary.damageDealt, summary.kills, summary.spotted,
-        assistance + stun if assistance is not None and stun is not None else None,
+        assistance,
         get_wnx_expected(summary.vehicle.intCD))
     for key, value in result_values.items():
         macros['{%s}' % key] = '--' if value is None else ('%.2f' % value if key == 'wn8effd' else str(value))

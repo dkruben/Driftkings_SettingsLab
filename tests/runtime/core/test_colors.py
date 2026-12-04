@@ -163,6 +163,47 @@ class ColorTests(RuntimeTest):
             self.assertEqual(api.getStatisticColor('mog', -10, index), bands[0]['color'])
             self.assertEqual(api.getStatisticColor('mog', 101, index), bands[-1]['color'])
 
+    def test_tomato_wnx_uses_nine_named_bands(self):
+        api = self.colors
+        data = api.getRatingColors(3)
+        limits = (200, 400, 800, 1200, 1600, 1800, 2200, 2800, 99999)
+        names = ('very_bad', 'bad', 'b_average', 'normal', 'above_average',
+                 'good', 'very_good', 'unique', 's_unique')
+        expected = [data['colorRating'][name] for name in names]
+        self.assertNotIn('wnx', data['gradient']['metrics'])
+        self.assertEqual(data['wnx'], [{'value': limit, 'color': color}
+                                       for limit, color in zip(limits, expected)])
+        for index, limit in enumerate(limits):
+            high_color = expected[min(index + 1, len(expected) - 1)]
+            self.assertEqual(api.getStatisticColor('wnx', limit - .001, 3), expected[index])
+            for value in (limit, limit + .001):
+                self.assertEqual(api.getStatisticColor('wnx', value, 3), high_color)
+        self.assertEqual(api.getStatisticColor('wnx', 0, 3), expected[0])
+        self.assertEqual(api.getStatisticColor('wnx', 1e40, 3), expected[-1])
+        for value in (None, '', 'bad', float('nan'), float('inf'), -float('inf')):
+            self.assertIsNone(api.getColor(data, 'wnx', value))
+            self.assertEqual(api.getStatisticColor('wnx', value, 3), '#CCCCCC')
+        for palette in range(3):
+            for value in (0, 200, 1600.5, 2800, 1e40, None, 'bad'):
+                self.assertEqual(api.getStatisticColor('wnx', value, palette),
+                                 api.getStatisticColor('wn8', value, palette))
+
+    def test_compact_gradient_reconstructs_public_bands_and_retains_hsl(self):
+        data = self.load('common.utils.color_rating_data')
+        resources = self.resource_payloads()
+        path = data.RESOURCE_ROOT + 'tomato.json'
+        raw = json.loads(resources[path].decode('utf-8'))['colors']
+        public = self.colors.getRatingColors(3)
+        gradient = public['gradient']
+        metrics = ['wn8', 'winrate', 'avglvl', 'tdb', 'tfb', 'damageRatio', 'kd']
+        self.assertEqual(gradient, {'kind': 'tomato', 'metrics': metrics, 'hsl': raw['gradient']['hsl']})
+        self.assertEqual(len(gradient['hsl']), 100)
+        for metric in metrics:
+            bands = public[metric]
+            self.assertEqual(len(bands), 100)
+            self.assertEqual([band['value'] for band in bands], raw[metric])
+            self.assertEqual([band['color'] for band in bands], raw['gradient']['colors'])
+
     def test_invalid_palette_and_metric_fallbacks(self):
         api = self.colors
         first = api.getRatingColors(0)

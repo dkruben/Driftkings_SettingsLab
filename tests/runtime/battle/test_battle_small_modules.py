@@ -124,7 +124,10 @@ class BattlePerformanceWn8Tests(RuntimeTest):
         battle.stats.update(frags=1, spotted=1)
         kind = api['PERSONAL_EFFICIENCY_TYPE']
         api['_EfficiencyListener'].onTotalEfficiencyUpdated({kind.DAMAGE: 1000, kind.ASSIST_DAMAGE: 500, kind.STUN: 100})
-        value = wnx.calculate(1000, 1, 1, 600, expected)
+        value = wnx.calculate(1000, 1, 1, 500, expected)
+        self.assertEqual(battle.stats['stun'], 100)
+        self.assertAlmostEqual(battle.stats['wnx'], value)
+        api['_EfficiencyListener'].onTotalEfficiencyUpdated({kind.STUN: 5000})
         self.assertAlmostEqual(battle.stats['wnx'], value)
         self.assertNotIn('{wnx}', displayed[-1])
         summary = module(vehicle=module(intCD=1), damageDealt=1000, kills=1, spotted=1,
@@ -133,6 +136,8 @@ class BattlePerformanceWn8Tests(RuntimeTest):
             vehicles=module(getVehicleSummarizeInfo=lambda *args: summary), getPlayerInfo=lambda: None,
             getPersonalTeamResult=lambda: 1)
         results = module(reusable=reusable, results={'vehicles': {}})
+        self.assertEqual(api['make_results_payload'](results)['html'], displayed[-1])
+        del summary.damageAssistedStun
         self.assertEqual(api['make_results_payload'](results)['html'], displayed[-1])
         targets[0] = None
         battle.startBattle()

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "0.1.9",
+  "version": "0.1.10",
   "channel": "stable",
   "version_source": "mod/res/scripts/client/driftkings/__init__.py",
   "repository": "dkruben/Driftkings_SettingsLab",
@@ -8,9 +8,9 @@
   "title": "driftkings",
   "author": "driftkings",
   "changelog": [
-    "Updated native vehicle-marker cleanup and Gameface carousel and battle-results integration for World of Tanks 2.4.2.1.",
-    "Expected-value refresh uses verified HTTPS with safe cache publication, retry backoff and last-known-valid cache retention.",
-    "WNX reads compatible local caches and handles calculation revisions without an online WNX refresh.",
-    "The exercised NA random-battle scope was owner accepted on the development candidate. EU native runtime validation and naturally due production XVM refresh remain pending."
+    "Corrected local WNX to use spotting and tracking assistance only. General stun statistics remain available.",
+    "Cached WNX recalculates when the assistance policy changes, and existing expected-value caches remain usable.",
+    "Simplified WNX in the Tomato.gg palette to nine bands and reduced repeated colour data while preserving other statistical colours.",
+    "Preserved WN8 calculations and existing configurations."
   ]
 }

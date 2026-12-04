@@ -84,6 +84,28 @@ class PlayerRatingsTests(RuntimeTest):
         self.assertIsNone(stats.getPlayersInfo(42)['wnx'])
         self.assertEqual(stats.statsCache, {})
 
+    def test_policy_change_recalculates_local_wnx_with_the_same_expected_table(self):
+        wnx = self.load('core.wnx')
+        stats = self.api['Statistics']()
+        expected = dict(damage=800, frags=.7, spots=.5, assist=120)
+        document = {'data': {'1': expected}, 'metadata': {'assistance_policy': 'radio-track-stun-sum-v1'}}
+        wnx.set_reference(document)
+        revision = wnx.reference_revision()
+        table_hash = wnx.calculation_hash(document['data'])
+        wnx._identity = (table_hash, wnx.FORMULA_ID, 'radio-track-stun-sum-v1')
+        tank = {'tank_id': 1, 'statistics': dict(battles=1, damage_dealt=800, frags=1, spotted=1,
+                                                radio_assisted_damage=0, track_assisted_damage=0,
+                                                stun_assisted_damage=2000)}
+        previous = wnx.calculate(800, 1, 1, 2000, expected, overall=True)
+        stats.playersInfo['42'] = {'wnx': previous, 'wn8': 1234}
+        stats._wnxSnapshots['42'] = (revision, [tank], 1)
+        wnx.set_reference(document)
+        self.assertEqual(wnx.reference_revision(), revision + 1)
+        self.assertEqual(wnx._identity, (table_hash, wnx.FORMULA_ID, 'radio-track-sum-v1'))
+        corrected = wnx.calculate(800, 1, 1, 0, expected, overall=True)
+        self.assertGreater(previous, corrected)
+        self.assertEqual(stats.getPlayersInfo(42), {'wnx': corrected, 'wn8': 1234})
+
     def test_unavailable_ratings_have_missing_marker_and_neutral_color(self):
         result = self.api['format_rating']('{{wn8}} {{c:wn8}} {{r}}', {}, {}, False)
         self.assertEqual(result, u'\u2014 #AAAAAA \u2014')
