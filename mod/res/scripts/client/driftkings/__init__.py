@@ -1,2 +1,2 @@
 """Unified Driftkings package."""
-VERSION = '0.1.9'
+VERSION = '0.1.10'

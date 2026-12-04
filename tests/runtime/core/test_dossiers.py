@@ -37,9 +37,13 @@ class DossierTests(RuntimeTest):
                        getAvgDamageAssistedStun=lambda: 50.0,
                        _getAvgValue=lambda total, part: calls.append(part) or part() / float(total()))
         self.assertEqual(self.api.average_assists(stats), (100.0, 200.0, 50.0))
-        self.assertEqual(self.api.wnx_assistance(stats), 350.0)
+        self.assertEqual(self.api.wnx_assistance(stats), 300.0)
         stats.getBattlesCount = lambda: 12
         self.assertIsNone(self.api.wnx_assistance(stats))
         stats.getBattlesCount = lambda: 10
-        stats.getDamageAssistedStun = lambda: None
+        stats.getDamageAssistedStun = lambda: self.fail('WNX read the stun counter')
+        self.assertEqual(self.api.wnx_assistance(stats), 300.0)
+        del stats.getDamageAssistedStun
+        self.assertEqual(self.api.wnx_assistance(stats), 300.0)
+        del stats.getDamageAssistedRadio
         self.assertIsNone(self.api.wnx_assistance(stats))

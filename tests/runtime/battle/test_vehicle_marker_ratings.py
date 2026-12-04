@@ -105,9 +105,13 @@ class MarkerRatingsTests(RuntimeTest):
         stats = {'battles': 10, 'damage_dealt': 1000, 'frags': 10, 'spotted': 10,
                  'radio_assisted_damage': 200, 'track_assisted_damage': 200, 'stun_assisted_damage': 100}
         tanks = [{'tank_id': 1, 'statistics': stats}]
-        self.assertEqual(api.account_from_tanks(tanks, 10), 1268)
+        expected = {'damage': 1000, 'frags': 10, 'spots': 10, 'assist': 500}
+        score = api.calculate(1000, 10, 10, 400, expected, overall=True)
+        self.assertEqual(api.account_from_tanks(tanks, 10), score)
         self.assertIsNone(api.account_from_tanks(tanks, 11))
         del stats['stun_assisted_damage']
+        self.assertEqual(api.account_from_tanks(tanks, 10), score)
+        del stats['track_assisted_damage']
         self.assertIsNone(api.account_from_tanks(tanks, 10))
 
     def test_rating_field_properties_and_opacity_are_validated(self):

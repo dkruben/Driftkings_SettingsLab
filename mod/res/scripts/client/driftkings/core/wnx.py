@@ -11,7 +11,7 @@ from driftkings.common.utils.numbers import nonnegative_number as number
 
 SOURCE_URL = 'https://api.tomato.gg/api/wnx/wnx-expected-values.json'
 FORMULA_ID = 'tomato-wnx-750-200-50-v1'
-ASSISTANCE_POLICY = 'radio-track-stun-sum-v1'
+ASSISTANCE_POLICY = 'radio-track-sum-v1'
 FIELDS = ('damage', 'frags', 'spots', 'assist')
 _expected = {}
 _identity = None
@@ -150,7 +150,7 @@ def account_from_tanks(tanks, battles):
             continue
         expected = get_expected(tank.get('tank_id'))
         required = [number(stats.get(key)) for key in ('damage_dealt', 'frags', 'spotted',
-                    'radio_assisted_damage', 'track_assisted_damage', 'stun_assisted_damage')]
+                    'radio_assisted_damage', 'track_assisted_damage')]
         if expected is None or None in required:
             return None
         records.append({'battles': played, 'expected': expected, 'damage': required[0],

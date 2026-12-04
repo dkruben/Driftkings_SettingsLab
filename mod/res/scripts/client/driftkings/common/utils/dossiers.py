@@ -47,8 +47,12 @@ def wnx_assistance(stats):
     battles = stats.getBattlesCount()
     if battles != stats.getBattlesCountVer2():
         return None
-    totals = [nonnegative_number(getattr(stats, method)())
-              for method in ('getDamageAssistedRadio', 'getDamageAssistedTrack', 'getDamageAssistedStun')]
+    totals = []
+    for method in ('getDamageAssistedRadio', 'getDamageAssistedTrack'):
+        getter = getattr(stats, method, None)
+        if getter is None:
+            return None
+        totals.append(nonnegative_number(getter()))
     return ratio(sum(totals), battles) if None not in totals else None
 
 

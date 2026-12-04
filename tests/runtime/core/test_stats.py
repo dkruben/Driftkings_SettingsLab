@@ -342,7 +342,12 @@ class StatsTests(RuntimeTest):
         self.assertTrue(self.scale.loadJsonData(url, path, self.api['valid_wnx']))
         self.assertIsNone(self.requests[-1].get_header('If-none-match'))
         with open(path, 'rb') as stream:
-            original = stream.read()
+            document = json.loads(stream.read().decode('utf-8'))
+        document['metadata']['assistance_policy'] = 'radio-track-stun-sum-v1'
+        original = json.dumps(document).encode('utf-8')
+        with open(path, 'wb') as stream:
+            stream.write(original)
+        self.assertEqual(self.scale._readCache('wnxexp.json'), document)
         self.failure = http.HTTPError(url, 304, 'Not Modified', {}, BytesIO())
         self.assertTrue(self.scale.loadJsonData(url, path, self.api['valid_wnx']))
         self.assertEqual(self.requests[-1].get_header('If-none-match'), '"synthetic"')

@@ -13,8 +13,8 @@
 
 | | |
 | --- | --- |
-| **Latest published release** | **Driftkings 0.1.8** for World of Tanks **2.4.2.0** |
-| **Next release** | **Driftkings 0.1.9** for World of Tanks **2.4.2.1**. It is prepared and is not yet published. It will be listed here and on the release page once published. |
+| **Latest published release** | **Driftkings 0.1.9** for World of Tanks **2.4.2.1** |
+| **Next release** | **Driftkings 0.1.10** for World of Tanks **2.4.2.1**, pending owner review. |
 | Release page | [github.com/dkruben/Driftkings_SettingsLab/releases](https://github.com/dkruben/Driftkings_SettingsLab/releases) |
 | Community | [Discord](https://discord.gg/k2Stjv5fS5) |
 
@@ -104,6 +104,12 @@ Anonymous usage statistics are **off by default**. When you turn them on, the mo
 ## Languages
 
 In-game text is available in 18 languages: Chinese (Simplified and Traditional), Czech, German, English, Spanish, French, Hungarian, Italian, Japanese, Korean, Polish, Portuguese, Russian, Thai, Turkish, Ukrainian and Vietnamese. English is the fallback. Translation corrections are welcome on [Discord](https://discord.gg/k2Stjv5fS5).
+
+## What's new in 0.1.10
+
+- Local WNX counts radio and tracking assistance. Stun remains available as a gameplay statistic. The WNX formula, rounding and expected-value cache compatibility are preserved.
+- The Tomato.gg palette shows WNX in nine Driftkings bands using Unicum.gg thresholds and existing Tomato.gg colours. The other seven continuous metrics retain their original thresholds and interpolation, with one shared hexadecimal colour sequence in the resource.
+- Local WNX recalculates when the assistance policy changes. WN8 calculations and existing configurations are preserved.
 
 ## What's new in 0.1.9
 

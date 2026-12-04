@@ -55,7 +55,17 @@ def load_document(reader, path):
     colors = document.get('colors')
     if not isinstance(colors, dict):
         raise ValueError('Invalid colour tables: ' + path)
-    return document, resolve(colors, document)
+    colors = resolve(colors, document)
+    gradient = colors.get('gradient', {})
+    if 'colors' in gradient:
+        # Expand compact gradient thresholds into the public value/colour bands.
+        band_colors = gradient.pop('colors')
+        for metric in gradient['metrics']:
+            thresholds = colors[metric]
+            if len(thresholds) != len(band_colors):
+                raise ValueError('Gradient threshold and colour counts differ: ' + metric)
+            colors[metric] = [{'value': value, 'color': color} for value, color in zip(thresholds, band_colors)]
+    return document, colors
 
 
 def load_tables(reader=read_resource):

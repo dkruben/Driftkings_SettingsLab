@@ -130,7 +130,11 @@ def collect(vehicle):
 def update_wnx(values, vehicle_id):
     expected = get_wnx_expected(vehicle_id)
     identity = (expected, FORMULA_ID, ASSISTANCE_POLICY)
-    if values.get('_wnx_identity') != identity:
+    previous = values.get('_wnx_identity')
+    if previous != identity:
+        if previous is not None and previous[2] != ASSISTANCE_POLICY:
+            dossier = ServicesLocator.itemsCache.items.getVehicleDossier(vehicle_id)
+            values['_wnx_assistance'] = wnx_assistance(dossier.getRandomStats()) if dossier is not None else None
         value = calculate_wnx(values.get('avgDamage'), values.get('avgFrags'), values.get('avgSpotted'),
                               values.get('_wnx_assistance'), expected)
         values['wnx'] = int(math.floor(value + .5)) if value is not None else None
