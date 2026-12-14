@@ -25,7 +25,6 @@ class ReticleState(object):
     def __init__(self, config):
         self.config = config
         self.active = False
-        self._settingsCache = None
         self.reticleScaleFactor = 1
         self.showClientAndServerReticle = False
         self.customServerReticleSettings = {}
@@ -51,7 +50,6 @@ class ReticleState(object):
             return
         self.active = False
         settings_service.onModSettingsChanged.disconnect(self.onModSettingsChanged)
-        self.cancelServerAiming()
         aih_constants.GUN_MARKER_MIN_SIZE = self._originalMinSize
         set_linkages(self._originalLinkages)
         self.reticleScaleFactor = 1
@@ -74,11 +72,9 @@ class ReticleState(object):
             correction = data[AIMING_RETICLES.PERCENT_CORRECTION] / 100.0 if enabled else 0
             self.reticleScaleFactor = 1.71 * correction + (1 - correction)
         if full or affects(changes, AIMING_RETICLES.SHOW_CLIENT_AND_SERVER_RETICLE_BETA):
-            self.showClientAndServerReticle = bool(enabled
-                                                   and data[AIMING_RETICLES.SHOW_CLIENT_AND_SERVER_RETICLE_BETA])
-            set_linkages(self._customLinkages if self.showClientAndServerReticle else self._originalLinkages)
-            if not self.showClientAndServerReticle:
-                self.cancelServerAiming()
+            if not enabled or not data[AIMING_RETICLES.SHOW_CLIENT_AND_SERVER_RETICLE_BETA]:
+                self.showClientAndServerReticle = False
+                set_linkages(self._originalLinkages)
         for field, key in (('gunTag', AIMING_RETICLES.SERVER_RETICLE_GUN_MARKER_OPACITY),
                            ('gunTagType', AIMING_RETICLES.SERVER_RETICLE_GUN_MARKER_SHAPE),
                            ('mixing', AIMING_RETICLES.SERVER_RETICLE_AIMING_CIRCLE_OPACITY),
@@ -88,30 +84,28 @@ class ReticleState(object):
         if full or affects(changes, AIMING_RETICLES.SHOW_SERVER_SPG_STRATEGIC_RETICLE):
             self.enableSpgStrategicReticle = bool(enabled and data[AIMING_RETICLES.SHOW_SERVER_SPG_STRATEGIC_RETICLE])
 
-    def ensureServerAiming(self):
-        if not self.active or not self.showClientAndServerReticle:
-            return
+    def prepareServerReticle(self):
+        # Decide once per page. Late sync cannot safely add a missing container.
+        if not self.active:
+            return False
+        data = settings_service.getComponentDict(self.config)
+        requested = data[GLOBAL.ENABLED] and data[AIMING_RETICLES.SHOW_CLIENT_AND_SERVER_RETICLE_BETA]
+        enabled = bool(requested and (BattleReplay.isPlaying() or _serverAimEnabled()))
+        if enabled != self.showClientAndServerReticle:
+            self.showClientAndServerReticle = enabled
+            set_linkages(self._customLinkages if enabled else self._originalLinkages)
+        return enabled
+
+
+def _serverAimEnabled():
+    try:
         cache = dependency.instance(ISettingsCache)
-        if cache.isSynced():
-            self.cancelServerAiming()
-            enableServerAiming()
-        elif self._settingsCache is not cache:
-            self.cancelServerAiming()
-            self._settingsCache = cache
-            cache.onSyncCompleted += self.onSettingsSynced
-
-    def cancelServerAiming(self):
-        cache = self._settingsCache
-        self._settingsCache = None
-        if cache is not None:
-            cache.onSyncCompleted -= self.onSettingsSynced
-
-    def onSettingsSynced(self):
-        if self._settingsCache is None:
-            return
-        self.cancelServerAiming()
-        if self.active and self.showClientAndServerReticle:
-            enableServerAiming()
+        if cache is None or not cache.isSynced():
+            return False
+        core = dependency.instance(ISettingsCore)
+        return core is not None and core.getSetting('useServerAim')
+    except dependency.DependencyError:
+        return False
 
 
 from driftkings.flash.battle.aiming_reticles import CUSTOM_GUN_MARKER_LINKAGES, get_linkages, set_linkages, set_state
@@ -176,16 +170,6 @@ def new_AvatarInputHandler_updateDualAccGunMarker(func, self, gunMarkerInfo, sup
                              CTRL_MODE_NAME.SNIPER):
         gunMarkerInfo = _scaleGunMarkerInfo(gunMarkerInfo)
     func(self, gunMarkerInfo, supportMarkersInfo, relaxTime)
-
-
-def enableServerAiming():
-    settingsCore = dependency.instance(ISettingsCore)
-    if settingsCore.getSetting('useServerAim') == 0:
-        settingsCore.isChangesConfirmed = True
-        settingsCore.applySettings({'useServerAim': True})
-        confirmators = settingsCore.applyStorages(True)
-        settingsCore.confirmChanges(confirmators)
-        settingsCore.clearStorages()
 
 
 # Coordena a visibilidade das miras do cliente e do servidor.

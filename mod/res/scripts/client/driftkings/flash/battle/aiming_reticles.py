@@ -180,8 +180,7 @@ def GetCustomServerCrosshair(customSettings, enableSpgStrategicReticle):
 @override(SharedPage, '__init__')
 def new_SharedPage_init(func, self, components=None, external=None):
     func(self, components, external)
-    if reticle.showClientAndServerReticle is True:
-        reticle.ensureServerAiming()
+    if reticle.prepareServerReticle():
         self._external.append(GetCustomServerCrosshair(reticle.customServerReticleSettings,
                                                        reticle.enableSpgStrategicReticle))
 
