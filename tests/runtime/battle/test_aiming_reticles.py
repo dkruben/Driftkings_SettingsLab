@@ -25,6 +25,8 @@ class AimingReticlesTests(RuntimeTest):
                            applySettings=self.account.update, applyStorages=self.writes.append,
                            confirmChanges=self.writes.append, clearStorages=lambda: self.writes.append('clear'))
         self.playing = False
+        self.info = module(isServerMarkerActivated=True, isClientMarkerActivated=True,
+                           serverMarkerDataProvider=object(), clientMarkerDataProvider=object())
         self.constants = stub('aih_constants', GUN_MARKER_MIN_SIZE=32, CTRL_MODE_NAME=MODES)
         self.factory = stub('gm_factory', _GUN_MARKER_LINKAGES={'native': 'linkage'})
         self.service = Settings(self.data)
@@ -46,9 +48,11 @@ class AimingReticlesTests(RuntimeTest):
                                                 DependencyError=LookupError)),
             'skeletons.account_helpers.settings_core': module(ISettingsCache='cache', ISettingsCore='core'),
             'BattleReplay': module(isPlaying=lambda: self.playing),
+            'gui.battle_control.controllers.crosshair_proxy': module(GunMarkersSetInfo=lambda: self.info),
         }, real=('driftkings._constants',))
         self.reticle = self.api['reticle']
         flash, hooks = game_source('flash/battle/aiming_reticles.py')
+        self.flash, self.flashHooks = flash, hooks
         flash['set_state'](self.reticle)
         self.initPage = hooks.get('SharedPage', '__init__')
         self.reticle.start()
@@ -188,6 +192,157 @@ class AimingReticlesTests(RuntimeTest):
         self.change(showClientAndServerReticleBeta=True)
         self.assertTrue(self.openPage())
         self.assertAccount(False)
+
+    def enableBeta(self):
+        self.account['useServerAim'] = True
+        self.change(showClientAndServerReticleBeta=True)
+        self.assertTrue(self.openPage())
+
+    def test_native_rotator_and_arena_methods_are_not_replaced(self):
+        # Structural guard. The portable hook recorder does not install property setters.
+        self.assertNotIn('new_VehicleGunRotator_clientMode_setter', self.api)
+        for target, name in (('VehicleGunRotator', 'clientMode'),
+                             ('VehicleGunRotator', 'setShotPosition'),
+                             ('VehicleGunRotator', 'updateRotationAndGunMarker'),
+                             ('AvatarInputHandler', '_AvatarInputHandler__onArenaStarted'),
+                             ('AvatarInputHandler', 'showServerGunMarker'),
+                             ('AvatarInputHandler', 'showClientGunMarkers')):
+            self.assertNotIn((target, name), self.hooks.overrides)
+
+    def simulateArena(self, server):
+        # Native ordering: control, server choice, default client flag, final client choice.
+        flags = self.constants.GUN_MARKER_FLAG
+        calls = []
+        def native(ctrl, value, bit):
+            calls.append((value, bit))
+            if bit == flags.SERVER_MODE_ENABLED:
+                self.info.isServerMarkerActivated = value
+            if bit == flags.CLIENT_MODE_ENABLED:
+                self.info.isClientMarkerActivated = value
+            return 'native'
+        update = self.hooks.get('_GunControlMode', 'setGunMarkerFlag')
+        for value, bit in ((True, flags.CONTROL_ENABLED), (server, flags.SERVER_MODE_ENABLED),
+                           (not server, flags.CLIENT_MODE_ENABLED), (False, flags.CLIENT_MODE_ENABLED)):
+            self.assertEqual(update(native, None, value, bit), 'native')
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(calls[:2], [(True, flags.CONTROL_ENABLED), (server, flags.SERVER_MODE_ENABLED)])
+        return [value for value, bit in calls[2:]]
+
+    def test_beta_preserves_server_decision_and_adds_only_client_visibility(self):
+        self.enableBeta()
+        for server in (True, False, True):
+            self.assertEqual(self.simulateArena(server), [True, server])
+        self.assertAccount(True)
+
+    def test_disabled_module_and_playback_leave_flags_native(self):
+        self.assertEqual(self.simulateArena(True), [False, False])
+        self.enableBeta()
+        self.playing = True
+        self.assertEqual(self.simulateArena(True), [False, False])
+        self.playing = False
+        self.change(enabled=False)
+        self.assertEqual(self.simulateArena(True), [False, False])
+
+    def test_missing_server_source_removes_secondary_views_and_restores_native_selection(self):
+        self.enableBeta()
+        factory = self.flash['_CustomServerControlMarkersFactory']()
+        factory._markersInfo = self.info
+        factory._vehicleInfo = module(isSPG=lambda: False, isDualGunVehicle=lambda: False,
+                                      isTwinGunVehicle=lambda: False)
+        factory._createDefaultMarkers = lambda: ('arcade', 'sniper')
+        select = self.hooks.get('_ControlMarkersFactory', '_getMarkerType')
+        def native(instance):
+            return 'native'
+        for key in ('isServerMarkerActivated', 'isClientMarkerActivated', 'serverMarkerDataProvider',
+                    'clientMarkerDataProvider'):
+            value = getattr(self.info, key)
+            setattr(self.info, key, None)
+            self.assertEqual(factory.create(False), ())
+            self.assertEqual(select(native, factory), 'native')
+            setattr(self.info, key, value)
+        self.assertEqual(factory.create(False), ('arcade', 'sniper'))
+        self.assertEqual(select(native, factory), self.constants.GUN_MARKER_TYPE.CLIENT)
+        self.playing = True
+        self.assertEqual(factory.create(False), ())
+        self.assertEqual(select(native, factory), 'native')
+
+    def test_repeated_page_setup_and_teardown_keep_one_owner(self):
+        self.account['useServerAim'] = True
+        self.change(showClientAndServerReticleBeta=True)
+        for unused in range(2):
+            page = module(_external=[])
+            for attempt in range(2):
+                self.initPage(lambda *args: None, page)
+            self.assertEqual(len(page._external), 1)
+            self.assertEqual(page._external[0].customSettings, self.reticle.customServerReticleSettings)
+            self.assertEqual(len(self.listeners), 1)
+            dispose = self.flashHooks.get('SharedPage', '_dispose')
+            closed = []
+            dispose(lambda owner: closed.append(owner._external.pop()), page)
+            self.assertEqual(len(closed), 1)
+            self.assertFalse(self.reticle.showClientAndServerReticle)
+            self.assertEqual(self.factory._GUN_MARKER_LINKAGES, {'native': 'linkage'})
+        self.assertAccount(True)
+
+    def test_strategic_view_requires_native_spg_providers(self):
+        self.enableBeta()
+        factory = self.flash['_CustomServerControlMarkersFactory']()
+        factory._markersInfo = self.info
+        factory._vehicleInfo = module(isSPG=lambda: True)
+        factory._createArcadeMarker = lambda name: 'arcade'
+        factory._createSPGMarker = lambda name: 'strategic'
+        self.info.clientSPGMarkerDataProvider = object()
+        self.info.serverSPGMarkerDataProvider = None
+        self.assertEqual(factory.create(True), ('arcade',))
+        self.info.serverSPGMarkerDataProvider = object()
+        self.assertEqual(factory.create(False), ('arcade',))
+        self.assertEqual(factory.create(True), ('arcade', 'strategic'))
+
+    def test_invalidation_clears_last_server_views_until_native_source_returns(self):
+        self.enableBeta()
+        factory = self.flash['_CustomServerControlMarkersFactory']()
+        factory._markersInfo = self.info
+        factory._vehicleInfo = module(isSPG=lambda: False, isDualGunVehicle=lambda: False,
+                                      isTwinGunVehicle=lambda: False)
+        factory._createDefaultMarkers = lambda: ('server',)
+        container = self.flash['GetCustomServerCrosshair']({}, False)
+        container.overrideMarkers = lambda previous, info, vehicle, spg: factory.create(spg)
+        container._CrosshairPanelContainer__gunMarkers = ('server',)
+        changes = []
+        container._CrosshairPanelContainer__clearGunMarkers = lambda: changes.append('clear')
+        container._CrosshairPanelContainer__setGunMarkers = changes.append
+        for active in (False, True):
+            self.info.isServerMarkerActivated = active
+            container.invalidateGunMarkers(self.info, factory._vehicleInfo)
+        self.assertEqual(changes, ['clear', (), 'clear', ('server',)])
+
+    def test_native_teardown_error_does_not_leave_beta_active(self):
+        self.account['useServerAim'] = True
+        self.change(showClientAndServerReticleBeta=True)
+        page = module(_external=[])
+        self.initPage(lambda *args: None, page)
+        def fail(owner):
+            raise RuntimeError('native teardown failed')
+        dispose = self.flashHooks.get('SharedPage', '_dispose')
+        self.assertRaises(RuntimeError, dispose, fail, page)
+        self.assertFalse(self.reticle.showClientAndServerReticle)
+        self.assertEqual(self.factory._GUN_MARKER_LINKAGES, {'native': 'linkage'})
+
+    def test_failed_secondary_container_keeps_native_page_usable(self):
+        self.account['useServerAim'] = True
+        self.change(showClientAndServerReticleBeta=True)
+        def fail(*args):
+            raise RuntimeError('unavailable')
+        self.flash['GetCustomServerCrosshair'] = fail
+        errors = []
+        self.flash['LOG'] = module(exception=errors.append)
+        page = module(_external=[])
+        self.initPage(lambda owner, *args: owner._external.append('native'), page)
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(page._external, ['native'])
+        self.assertFalse(self.reticle.showClientAndServerReticle)
+        self.assertEqual(self.factory._GUN_MARKER_LINKAGES, {'native': 'linkage'})
+        self.assertAccount(True)
 
     def test_marker_size_is_corrected_only_in_the_aiming_modes(self):
         original = MarkerInfo(271.0, 135.5, (1, 2, 3), (0, 0, 1), 7)

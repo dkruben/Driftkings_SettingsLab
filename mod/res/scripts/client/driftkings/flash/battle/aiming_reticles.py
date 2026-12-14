@@ -117,6 +117,9 @@ class CustomCrosshairContainer(CrosshairPanelContainer):
 
 class _CustomServerControlMarkersFactory(_GunMarkersFactory):
     def create(self, enableSpgStrategicReticle):
+        # An empty set lets native invalidation dispose the previous server views.
+        if not reticle.canShowBoth(self._markersInfo):
+            return ()
         if self._vehicleInfo.isSPG():
             markers = self._createSPGMarkers(enableSpgStrategicReticle)
         elif self._vehicleInfo.isDualGunVehicle():
@@ -143,7 +146,8 @@ class _CustomServerControlMarkersFactory(_GunMarkersFactory):
          self._createSniperMarker(CUSTOM_TWIN_GUN_SNIPER_MARKER_NAME))
 
     def _createSPGMarkers(self, enableSpgStrategicReticle):
-        if enableSpgStrategicReticle:
+        if (enableSpgStrategicReticle and self._markersInfo.serverSPGMarkerDataProvider is not None
+                and self._markersInfo.clientSPGMarkerDataProvider is not None):
             return (self._createArcadeMarker(CUSTOM_ARCADE_GUN_MARKER_NAME),
                     self._createSPGMarker(CUSTOM_SPG_MARKER_NAME))
         else:
@@ -180,8 +184,22 @@ def GetCustomServerCrosshair(customSettings, enableSpgStrategicReticle):
 @override(SharedPage, '__init__')
 def new_SharedPage_init(func, self, components=None, external=None):
     func(self, components, external)
-    if reticle.prepareServerReticle():
-        self._external.append(GetCustomServerCrosshair(reticle.customServerReticleSettings,
-                                                       reticle.enableSpgStrategicReticle))
+    if any(isinstance(item, CustomCrosshairContainer) for item in self._external):
+        return
+    try:
+        if reticle.prepareServerReticle():
+            self._external.append(GetCustomServerCrosshair(reticle.customServerReticleSettings,
+                                                           reticle.enableSpgStrategicReticle))
+    except Exception:
+        reticle.releaseServerReticle()
+        LOG.exception('Could not initialize the server reticle')
 
 
+@override(SharedPage, '_dispose')
+def new_SharedPage_dispose(func, self):
+    ownsReticle = any(isinstance(item, CustomCrosshairContainer) for item in self._external)
+    try:
+        return func(self)
+    finally:
+        if ownsReticle:
+            reticle.releaseServerReticle()
