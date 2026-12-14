@@ -13,6 +13,57 @@ MarkerInfo = collections.namedtuple('MarkerInfo', ('size', 'dualAccSize', 'posit
 MODES = module(ARCADE='arcade', STRATEGIC='strategic', SNIPER='sniper', ARTY='arty')
 
 
+class Marker(object):
+    def __init__(self, kind, view, name, linkage, provider, active=False):
+        self.name, self.linkage, self.view = name, linkage, view
+        self.setDataProvider(kind, provider)
+
+    def setDataProvider(self, kind, provider):
+        self.kind, self.provider = kind, provider
+
+    def getName(self):
+        return self.name
+
+
+class MarkerSet(tuple):
+    def getViewSettings(self):
+        return [module(hasView=bool(item)) for item in self]
+
+
+class NativeFactory(object):
+    """Stand-in for native selection, provider lookup and component reuse."""
+    def __init__(self, info=None, vehicle=None, components=None):
+        self._markersInfo, self._vehicleInfo, self._components = info, vehicle, components
+
+    def create(self):
+        if self._vehicleInfo.isSPG():
+            return self._createSPGMarkers()
+        if not getattr(self._vehicleInfo, 'variant', None):
+            return self._createDefaultMarkers()
+        kind = self._getMarkerType()
+        return tuple(self._createMarker(self._vehicleInfo.component, view, kind, self._markersInfo.serverMarkerDataProvider,
+                                        self._vehicleInfo.variant + '_' + view + '_MARKER_NAME')
+                     for view in ('ARCADE', 'SNIPER'))
+
+    def _createDefaultMarkers(self):
+        return tuple(self._createMarker(Marker, view, self._getMarkerType(), self._markersInfo.serverMarkerDataProvider,
+                                        view + '_GUN_MARKER_NAME') for view in ('ARCADE', 'SNIPER'))
+
+    def _createSPGMarkers(self):
+        kind = self._getMarkerType()
+        return self._createArcadeMarker(kind, 'ARCADE_GUN_MARKER_NAME'), self._createSPGMarker(kind, 'SPG_GUN_MARKER_NAME')
+
+    def _findMarker(self, name):
+        return self._components.popComponent(name) if self._components is not None else None
+
+    def _createMarker(self, cls, view, kind, provider, name, isActive=False):
+        item = self._findMarker(name)
+        if item is not None:
+            item.setDataProvider(kind, provider)
+            return item
+        return cls(kind, view, name, self.linkages[name], provider, isActive)
+
+
 class AimingReticlesTests(RuntimeTest):
     def setUp(self):
         super(AimingReticlesTests, self).setUp()
@@ -51,7 +102,22 @@ class AimingReticlesTests(RuntimeTest):
             'gui.battle_control.controllers.crosshair_proxy': module(GunMarkersSetInfo=lambda: self.info),
         }, real=('driftkings._constants',))
         self.reticle = self.api['reticle']
-        flash, hooks = game_source('flash/battle/aiming_reticles.py')
+        self.variants = ('DUAL_GUN', 'TWIN_GUN', 'ACCURACY_GUN', 'CHARGE_GUN', 'LOW_CHARGE_SHOT_GUN',
+                         'AUXILIARY_ROCKET_LAUNCHER_GUN')
+        names = [variant + '_' + view + '_MARKER_NAME' for variant in self.variants for view in ('ARCADE', 'SNIPER')]
+        names.extend(('ARCADE_GUN_MARKER_NAME', 'SNIPER_GUN_MARKER_NAME', 'SPG_GUN_MARKER_NAME'))
+        constants = stub('MarkerNames', **dict((name, name) for name in names))
+        self.linkages = dict((name, name + '_UI') for name in names)
+        native = module(_ControlMarkersFactory=NativeFactory, _GUN_MARKER_LINKAGES=self.linkages)
+        flash, hooks = game_source('flash/battle/aiming_reticles.py', {
+            'gui.Scaleform.daapi.view.battle.shared.crosshair.gm_factory': native,
+            'gui.Scaleform.daapi.view.battle.shared.crosshair.gm_components': module(
+                GunMarkersComponents=MarkerSet),
+            'gui.Scaleform.daapi.view.battle.shared.crosshair': module(gm_factory=native, CrosshairPanelContainer=object),
+            'gui.Scaleform.genConsts.GUN_MARKER_VIEW_CONSTANTS': module(GUN_MARKER_VIEW_CONSTANTS=constants),
+            'driftkings.game_constants': self.constants,
+        })
+        self.linkages.update(flash['CUSTOM_GUN_MARKER_LINKAGES'])
         self.flash, self.flashHooks = flash, hooks
         flash['set_state'](self.reticle)
         self.initPage = hooks.get('SharedPage', '__init__')
@@ -284,13 +350,103 @@ class AimingReticlesTests(RuntimeTest):
             self.assertEqual(self.factory._GUN_MARKER_LINKAGES, {'native': 'linkage'})
         self.assertAccount(True)
 
+    def variantFactory(self, variant, components=None):
+        vehicle = module(variant=variant, isSPG=lambda: False, component=Marker)
+        factory = self.flash['_CustomServerControlMarkersFactory'](self.info, vehicle, components)
+        factory.linkages = self.linkages
+        return factory
+
+    def test_native_variants_use_their_own_server_linkages(self):
+        self.enableBeta()
+        for variant in self.variants:
+            markers = self.variantFactory(variant).create(False)
+            self.assertEqual(len(markers), 2)
+            for marker, view in zip(markers, ('ARCADE', 'SNIPER')):
+                name = variant + '_' + view + '_MARKER_NAME'
+                self.assertEqual(marker.getName(), name + '-SERVER')
+                self.assertEqual(marker.linkage, self.linkages[name])
+                self.assertEqual(marker.kind, self.constants.GUN_MARKER_TYPE.SERVER)
+                self.assertIs(marker.provider, self.info.serverMarkerDataProvider)
+
+    def test_standard_server_pair_does_not_duplicate_client_dual_accuracy(self):
+        self.enableBeta()
+        factory = self.variantFactory(None)
+        self.info.dualAccMarkerDataProvider = object()
+        pair = factory.create(False)
+        self.assertEqual([item.name for item in pair], ['ARCADE_GUN_MARKER_NAME-SERVER',
+                                                       'SNIPER_GUN_MARKER_NAME-SERVER'])
+        for item in pair:
+            self.assertIs(item.provider, self.info.serverMarkerDataProvider)
+
+    def test_missing_component_or_incompatible_linkage_skips_secondary_pair(self):
+        self.enableBeta()
+        factory = self.variantFactory('LOW_CHARGE_SHOT_GUN')
+        factory._vehicleInfo.component = None
+        self.assertEqual(factory.create(False), ())
+        factory._vehicleInfo.component = Marker
+        self.linkages['LOW_CHARGE_SHOT_GUN_ARCADE_MARKER_NAME-SERVER'] = 'other'
+        self.assertEqual(factory.create(False), ())
+
+    def test_variant_requires_beta_and_available_native_info(self):
+        factory = self.variantFactory('AUXILIARY_ROCKET_LAUNCHER_GUN')
+        self.assertEqual(factory.create(False), ())
+        self.change(showClientAndServerReticleBeta=True)
+        self.assertFalse(self.openPage())
+        self.assertEqual(factory.create(False), ())
+        self.enableBeta()
+        factory._markersInfo = None
+        self.assertEqual(factory.create(False), ())
+        factory._markersInfo = self.info
+        self.assertEqual(len(factory.create(False)), 2)
+        self.change(enabled=False)
+        self.assertEqual(factory.create(False), ())
+        self.assertAccount(True)
+
+    def test_flash_rejection_clears_partial_views_and_allows_retry(self):
+        self.enableBeta()
+        container = self.flash['GetCustomServerCrosshair']({}, False)
+        changes = []
+        container._CrosshairPanelContainer__clearGunMarkers = lambda: changes.append('clear')
+        container._CrosshairPanelContainer__setGunMarkers = changes.append
+        container._installMarkers(MarkerSet(('arcade', None)))
+        self.assertEqual(changes, [('arcade', None), 'clear', ()])
+        container._installMarkers(MarkerSet(('arcade', 'sniper')))
+        self.assertEqual(changes[-1], ('arcade', 'sniper'))
+        self.assertEqual(changes.count('clear'), 1)
+
+    def test_unknown_or_missing_variant_never_uses_generic_server_views(self):
+        self.enableBeta()
+        self.assertEqual(self.variantFactory('UNKNOWN').create(False), ())
+        key = 'CHARGE_GUN_SNIPER_MARKER_NAME-SERVER'
+        linkage = self.linkages.pop(key)
+        self.assertEqual(self.variantFactory('CHARGE_GUN').create(False), ())
+        self.linkages[key] = linkage
+        self.assertEqual(len(self.variantFactory('CHARGE_GUN').create(False)), 2)
+
+    def test_reuse_transfers_only_complete_server_pairs(self):
+        self.enableBeta()
+        variant = 'ACCURACY_GUN'
+        pair = self.variantFactory(variant).create(False)
+        previous = dict((item.getName(), item) for item in pair)
+        components = module(getComponentByName=previous.get, popComponent=lambda key: previous.pop(key, None))
+        key = 'ACCURACY_GUN_SNIPER_MARKER_NAME-SERVER'
+        linkage = self.linkages.pop(key)
+        self.assertEqual(self.variantFactory(variant, components).create(False), ())
+        self.assertEqual(len(previous), 2)
+        self.linkages[key] = linkage
+        self.info.serverMarkerDataProvider = object()
+        self.assertEqual(self.variantFactory(variant, components).create(False), pair)
+        self.assertEqual(previous, {})
+        for item in pair:
+            self.assertIs(item.provider, self.info.serverMarkerDataProvider)
+
     def test_strategic_view_requires_native_spg_providers(self):
         self.enableBeta()
         factory = self.flash['_CustomServerControlMarkersFactory']()
         factory._markersInfo = self.info
         factory._vehicleInfo = module(isSPG=lambda: True)
-        factory._createArcadeMarker = lambda name: 'arcade'
-        factory._createSPGMarker = lambda name: 'strategic'
+        factory._createArcadeMarker = lambda kind, name: 'arcade'
+        factory._createSPGMarker = lambda kind, name: 'strategic'
         self.info.clientSPGMarkerDataProvider = object()
         self.info.serverSPGMarkerDataProvider = None
         self.assertEqual(factory.create(True), ('arcade',))
@@ -306,7 +462,7 @@ class AimingReticlesTests(RuntimeTest):
                                       isTwinGunVehicle=lambda: False)
         factory._createDefaultMarkers = lambda: ('server',)
         container = self.flash['GetCustomServerCrosshair']({}, False)
-        container.overrideMarkers = lambda previous, info, vehicle, spg: factory.create(spg)
+        container.overrideMarkers = lambda previous, info, vehicle, spg: MarkerSet(factory.create(spg))
         container._CrosshairPanelContainer__gunMarkers = ('server',)
         changes = []
         container._CrosshairPanelContainer__clearGunMarkers = lambda: changes.append('clear')

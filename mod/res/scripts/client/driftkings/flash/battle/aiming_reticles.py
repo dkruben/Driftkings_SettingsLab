@@ -1,12 +1,10 @@
 # -*- coding: utf-8 -*-
 """Native Flash crosshair containers, AS3 linkages and marker factories."""
 from account_helpers.settings_core.settings_constants import GRAPHICS, SPGAim
-from gui.battle_control.battle_constants import CROSSHAIR_VIEW_ID
 from gui.Scaleform.daapi.view.battle.shared import SharedPage
 from gui.Scaleform.daapi.view.battle.shared.crosshair import CrosshairPanelContainer, gm_factory
-from gui.Scaleform.daapi.view.battle.shared.crosshair.gm_components import (DefaultGunMarkerComponent,
-                                                                            GunMarkersComponents, SPGGunMarkerComponent)
-from gui.Scaleform.daapi.view.battle.shared.crosshair.gm_factory import _GunMarkersFactory
+from gui.Scaleform.daapi.view.battle.shared.crosshair.gm_components import GunMarkersComponents
+from gui.Scaleform.daapi.view.battle.shared.crosshair.gm_factory import _ControlMarkersFactory
 from gui.Scaleform.daapi.view.battle.shared.crosshair.plugins import (_SETTINGS_KEY_TO_VIEW_ID, _SETTINGS_KEYS,
                                                                       _SETTINGS_VIEWS)
 from gui.Scaleform.genConsts.GUN_MARKER_VIEW_CONSTANTS import GUN_MARKER_VIEW_CONSTANTS
@@ -33,23 +31,22 @@ def set_linkages(value):
     gm_factory._GUN_MARKER_LINKAGES = value
 
 
-CUSTOM_ARCADE_GUN_MARKER_NAME = GUN_MARKER_VIEW_CONSTANTS.ARCADE_GUN_MARKER_NAME + '-SERVER'
-CUSTOM_SNIPER_GUN_MARKER_NAME = GUN_MARKER_VIEW_CONSTANTS.SNIPER_GUN_MARKER_NAME + '-SERVER'
-CUSTOM_DUAL_GUN_ARCADE_MARKER_NAME = GUN_MARKER_VIEW_CONSTANTS.DUAL_GUN_ARCADE_MARKER_NAME + '-SERVER'
-CUSTOM_DUAL_GUN_SNIPER_MARKER_NAME = GUN_MARKER_VIEW_CONSTANTS.DUAL_GUN_SNIPER_MARKER_NAME + '-SERVER'
-CUSTOM_TWIN_GUN_ARCADE_MARKER_NAME = GUN_MARKER_VIEW_CONSTANTS.TWIN_GUN_ARCADE_MARKER_NAME + '-SERVER'
-CUSTOM_TWIN_GUN_SNIPER_MARKER_NAME = GUN_MARKER_VIEW_CONSTANTS.TWIN_GUN_SNIPER_MARKER_NAME + '-SERVER'
-CUSTOM_SPG_MARKER_NAME = GUN_MARKER_VIEW_CONSTANTS.SPG_GUN_MARKER_NAME + '-SERVER'
+def _serverLinkages():
+    # Only alias native control views. Dual accuracy belongs to the client panel.
+    names = ['ARCADE_GUN_MARKER_NAME', 'SNIPER_GUN_MARKER_NAME', 'SPG_GUN_MARKER_NAME']
+    for variant in ('DUAL_GUN', 'TWIN_GUN', 'ACCURACY_GUN', 'CHARGE_GUN', 'LOW_CHARGE_SHOT_GUN',
+                    'AUXILIARY_ROCKET_LAUNCHER_GUN'):
+        names.extend((variant + '_ARCADE_MARKER_NAME', variant + '_SNIPER_MARKER_NAME'))
+    native = get_linkages()
+    result = {}
+    for key in names:
+        name = getattr(GUN_MARKER_VIEW_CONSTANTS, key, None)
+        if name and native.get(name):
+            result[name + '-SERVER'] = native[name]
+    return result
 
-CUSTOM_GUN_MARKER_LINKAGES = {
-   CUSTOM_ARCADE_GUN_MARKER_NAME: GUN_MARKER_VIEW_CONSTANTS.GUN_MARKER_LINKAGE,
-   CUSTOM_SNIPER_GUN_MARKER_NAME: GUN_MARKER_VIEW_CONSTANTS.GUN_MARKER_LINKAGE,
-   CUSTOM_DUAL_GUN_ARCADE_MARKER_NAME: GUN_MARKER_VIEW_CONSTANTS.DUAL_GUN_ARCADE_MARKER_LINKAGE,
-   CUSTOM_DUAL_GUN_SNIPER_MARKER_NAME: GUN_MARKER_VIEW_CONSTANTS.DUAL_GUN_SNIPER_MARKER_LINKAGE,
-   CUSTOM_TWIN_GUN_ARCADE_MARKER_NAME: GUN_MARKER_VIEW_CONSTANTS.TWIN_GUN_MARKER_LINKAGE,
-   CUSTOM_TWIN_GUN_SNIPER_MARKER_NAME: GUN_MARKER_VIEW_CONSTANTS.TWIN_GUN_MARKER_LINKAGE,
-   CUSTOM_SPG_MARKER_NAME: GUN_MARKER_VIEW_CONSTANTS.GUN_MARKER_SPG_LINKAGE
-}
+
+CUSTOM_GUN_MARKER_LINKAGES = _serverLinkages()
 
 
 class CustomCrosshairContainer(CrosshairPanelContainer):
@@ -65,8 +62,7 @@ class CustomCrosshairContainer(CrosshairPanelContainer):
             LOG.warning('Set of gun markers is already created.')
             return
         else:
-            self._CrosshairPanelContainer__setGunMarkers(self.createMarkers(markersInfo, vehicleInfo,
-                                                                            self.enableSpgStrategicReticle))
+            self._installMarkers(self.createMarkers(markersInfo, vehicleInfo, self.enableSpgStrategicReticle))
             return
 
     def invalidateGunMarkers(self, markersInfo, vehicleInfo):
@@ -77,8 +73,20 @@ class CustomCrosshairContainer(CrosshairPanelContainer):
             newSet = self.overrideMarkers(self._CrosshairPanelContainer__gunMarkers, markersInfo, vehicleInfo,
                                           self.enableSpgStrategicReticle)
             self._CrosshairPanelContainer__clearGunMarkers()
-            self._CrosshairPanelContainer__setGunMarkers(newSet)
+            self._installMarkers(newSet)
             return
+
+    def _installMarkers(self, markers):
+        # Flash can reject a linkage even when the Python registry contains it.
+        # Keep an empty native set so the next invalidation can retry normally.
+        try:
+            self._CrosshairPanelContainer__setGunMarkers(markers)
+            if all(item.hasView for item in markers.getViewSettings()):
+                return
+        except (AttributeError, RuntimeError, TypeError):
+            LOG.exception('Could not attach the optional server marker views')
+        self._CrosshairPanelContainer__clearGunMarkers()
+        self._CrosshairPanelContainer__setGunMarkers(GunMarkersComponents(()))
 
     def setSettings(self, _):
         self.as_setSettingsS(self.getSettingsVo())
@@ -115,58 +123,45 @@ class CustomCrosshairContainer(CrosshairPanelContainer):
         return data
 
 
-class _CustomServerControlMarkersFactory(_GunMarkersFactory):
+class _CustomServerControlMarkersFactory(_ControlMarkersFactory):
+    def _getMarkerType(self):
+        return GUN_MARKER_TYPE.SERVER
+
     def create(self, enableSpgStrategicReticle):
         # An empty set lets native invalidation dispose the previous server views.
-        if not reticle.canShowBoth(self._markersInfo):
+        try:
+            if not reticle.canShowBoth(self._markersInfo):
+                return ()
+            self._enableSpgStrategicReticle = enableSpgStrategicReticle
+            markers = super(_CustomServerControlMarkersFactory, self).create()
+        except (AttributeError, KeyError, TypeError, RuntimeError):
             return ()
-        if self._vehicleInfo.isSPG():
-            markers = self._createSPGMarkers(enableSpgStrategicReticle)
-        elif self._vehicleInfo.isDualGunVehicle():
-            markers = self._createDualGunMarkers()
-        elif self._vehicleInfo.isTwinGunVehicle():
-            markers = self._createTwinGunMarkers()
-        else:
-            markers = self._createDefaultMarkers()
+        if self._components is not None:
+            for marker in markers:
+                self._components.popComponent(marker.getName())
         return markers
 
-    def _createDualGunMarkers(self):
-        return (
-         self._createArcadeMarker(CUSTOM_DUAL_GUN_ARCADE_MARKER_NAME),
-         self._createSniperMarker(CUSTOM_DUAL_GUN_SNIPER_MARKER_NAME))
-
-    def _createDefaultMarkers(self):
-        return (
-         self._createArcadeMarker(CUSTOM_ARCADE_GUN_MARKER_NAME),
-         self._createSniperMarker(CUSTOM_SNIPER_GUN_MARKER_NAME))
-
-    def _createTwinGunMarkers(self):
-        return (
-         self._createArcadeMarker(CUSTOM_TWIN_GUN_ARCADE_MARKER_NAME),
-         self._createSniperMarker(CUSTOM_TWIN_GUN_SNIPER_MARKER_NAME))
-
-    def _createSPGMarkers(self, enableSpgStrategicReticle):
-        if (enableSpgStrategicReticle and self._markersInfo.serverSPGMarkerDataProvider is not None
+    def _createSPGMarkers(self):
+        if (self._enableSpgStrategicReticle and self._markersInfo.serverSPGMarkerDataProvider is not None
                 and self._markersInfo.clientSPGMarkerDataProvider is not None):
-            return (self._createArcadeMarker(CUSTOM_ARCADE_GUN_MARKER_NAME),
-                    self._createSPGMarker(CUSTOM_SPG_MARKER_NAME))
-        else:
-            return (self._createArcadeMarker(CUSTOM_ARCADE_GUN_MARKER_NAME),)
+            return super(_CustomServerControlMarkersFactory, self)._createSPGMarkers()
+        return (self._createArcadeMarker(GUN_MARKER_TYPE.SERVER, GUN_MARKER_VIEW_CONSTANTS.ARCADE_GUN_MARKER_NAME),)
 
-    def _createArcadeMarker(self, name):
-        dataProvider = self._getMarkerDataProvider(GUN_MARKER_TYPE.SERVER)
-        return self._createMarker(DefaultGunMarkerComponent, CROSSHAIR_VIEW_ID.ARCADE, GUN_MARKER_TYPE.SERVER,
-                                  dataProvider, name)
+    def _findMarker(self, name):
+        # Defer transfer until the whole variant succeeds. Failed pairs stay
+        # owned by the previous set for normal native disposal.
+        if self._components is not None:
+            return self._components.getComponentByName(name)
 
-    def _createSniperMarker(self, name):
-        dataProvider = self._getMarkerDataProvider(GUN_MARKER_TYPE.SERVER)
-        return self._createMarker(DefaultGunMarkerComponent, CROSSHAIR_VIEW_ID.SNIPER, GUN_MARKER_TYPE.SERVER,
-                                  dataProvider, name)
-
-    def _createSPGMarker(self, name):
-        dataProvider = self._getSPGDataProvider(GUN_MARKER_TYPE.SERVER)
-        return self._createMarker(SPGGunMarkerComponent, CROSSHAIR_VIEW_ID.STRATEGIC, GUN_MARKER_TYPE.SERVER,
-                                  dataProvider, name)
+    def _createMarker(self, componentClass, viewId, markerType, dataProvider, name, isActive=False):
+        alias = name + '-SERVER'
+        native = get_linkages()
+        if (markerType != GUN_MARKER_TYPE.SERVER or dataProvider is None or not callable(componentClass)
+                or not native.get(name) or CUSTOM_GUN_MARKER_LINKAGES.get(alias) != native[name]
+                or native.get(alias) != native[name]):
+            raise KeyError(alias)
+        return super(_CustomServerControlMarkersFactory, self)._createMarker(
+            componentClass, viewId, markerType, dataProvider, alias, isActive)
 
 
 def _createComponents(markersInfo, vehiclesInfo, enableSpgStrategicReticle):
