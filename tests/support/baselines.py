@@ -139,6 +139,14 @@ CURRENT_TARGETS = {"na1012": {"realm": "NA", "build": "1012"},
                    "ct995": {"realm": "CT", "build": "995"},
                    "ct996": {"realm": "CT", "build": "996"}}
 
+# The server reticle movie, added after every historical baseline.
+RETICLE_GENERATOR = {
+    'kind': 'flash', 'entrypoint': 'flash_source/reticle/src/driftkingsreticle.as',
+    'source_paths': ['flash_source/reticle/src'], 'library_manifest': 'flash_source/shared/swc/manifest.json',
+    'output': 'build/flash/driftkingsreticle.swf', 'target_player': '11.1', 'swf_version': 14,
+    'width': 1024, 'height': 768, 'fps': 60}
+
+
 def phase2_prior_build_config(current):
     """Reverse only the intentional Phase 2 contract changes for historical comparisons."""
     assert current['game'].pop('development_realms') == ['CT']
@@ -163,6 +171,7 @@ def phase2_prior_build_config(current):
     if 'fog_package_helper' in current['generators']:
         assert current['generators']['fog_package_helper'] == historical_fog
         current['generators'].pop('fog_package_helper')
+    assert current['generators'].pop('reticle_flash') == RETICLE_GENERATOR
     # Phase 3 removed the external UI packages; the historical declaration is restored only for this comparison.
     assert 'ui_dependencies' not in current
     with io.open(PATH, encoding='utf-8') as stream:
