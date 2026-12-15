@@ -1,9 +1,10 @@
 package driftkings.reticle {
-import flash.display.Sprite;
+import flash.display.MovieClip;
 
 // DAAPI object. Marker creation matches the native crosshair panel, so the native Python marker
-// components can drive it.
-public class ReticlePanel extends Sprite {
+// components can drive it. The client looks up a marker by name in this object. It finds it in a
+// MovieClip, as in the native panel, but not in a Sprite.
+public dynamic class ReticlePanel extends MovieClip {
     private var style:int = ReticleStyles.CHEVRON;
     private var colour:uint = 0x35E0F2;
     private var pieceScale:Number = 1.2;
@@ -50,6 +51,7 @@ public class ReticlePanel extends Sprite {
         marker.name = name;
         applyStyle(marker);
         addChild(marker);
+        this[name] = marker;
         return true;
     }
 
@@ -69,6 +71,7 @@ public class ReticlePanel extends Sprite {
     }
 
     private function remove(marker:ServerReticle):void {
+        delete this[marker.name];
         marker.dispose();
         removeChild(marker);
     }

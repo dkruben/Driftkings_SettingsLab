@@ -1,18 +1,18 @@
 package driftkings.reticle {
 import flash.display.LineScaleMode;
+import flash.display.MovieClip;
 import flash.display.Shape;
-import flash.display.Sprite;
 import flash.events.Event;
 
 // One server marker. The client moves this item and scales radiusMC, like a native gun marker.
 // The pieces follow the circle but keep their own size.
-public class ServerReticle extends Sprite {
+public class ServerReticle extends MovieClip {
     // Circle radius at radiusMC scale 1. The native circle uses the same value, so both sizes match.
     public static const REFERENCE_RADIUS:Number = 256;
 
     private static const PIECES:int = 4;
 
-    public var radiusMC:Sprite = new Sprite();
+    public var radiusMC:MovieClip = new MovieClip();
 
     private var circle:Shape = new Shape();
     private var centre:Shape = new Shape();

@@ -28,7 +28,7 @@ class Marker(object):
 
 class MarkerSet(tuple):
     def getViewSettings(self):
-        return [module(hasView=bool(item)) for item in self]
+        return [module(hasView=bool(item), name='marker %d' % index) for index, item in enumerate(self)]
 
 
 class NativeFactory(object):
@@ -607,8 +607,10 @@ class AimingReticlesTests(RuntimeTest):
         changes = []
         container._CrosshairPanelContainer__clearGunMarkers = lambda: changes.append('clear')
         container._CrosshairPanelContainer__setGunMarkers = changes.append
+        container.as_destroyGunMarkerS = lambda name: changes.append(('destroy', name))
         container._installMarkers(MarkerSet(('arcade', None)))
-        self.assertEqual(changes, [('arcade', None), 'clear', ()])
+        # The native cleanup skips a marker without a view, so the drawn one goes first.
+        self.assertEqual(changes, [('arcade', None), ('destroy', 'marker 1'), 'clear', ()])
         container._installMarkers(MarkerSet(('arcade', 'sniper')))
         self.assertEqual(changes[-1], ('arcade', 'sniper'))
         self.assertEqual(changes.count('clear'), 1)
@@ -704,6 +706,18 @@ class AimingReticlesTests(RuntimeTest):
             'create', 'configure', ('as_setStyle', 2, 0xFF8000, 1.5, 0.4, 0.8), 'populate', ('as_populate',),
             ('as_setScale', 2.0), ('as_isFaded', True), ('as_createGunMarker', 1, 'GunMarkerUI', 'arcade-SERVER'),
             ('as_destroyGunMarker', 'arcade-SERVER'), ('as_dispose',), 'configure'])
+
+    def test_client_can_reach_each_marker_by_name(self):
+        # The client looks up root.main.<marker>.radiusMC. A marker in a plain Sprite is not found.
+        def source(name):
+            path = os.path.join(ROOT, 'flash_source', 'reticle', 'src', 'driftkings', 'reticle', name + '.as')
+            with open(path, 'rb') as stream:
+                return stream.read().decode('utf-8')
+        panel, marker = source('ReticlePanel'), source('ServerReticle')
+        self.assertIn('public dynamic class ReticlePanel extends MovieClip', panel)
+        self.assertIn('this[name] = marker;', panel)
+        self.assertIn('public class ServerReticle extends MovieClip', marker)
+        self.assertIn('public var radiusMC:MovieClip', marker)
 
     def test_unreadable_colour_uses_the_default(self):
         colour = self.flash['_colour']

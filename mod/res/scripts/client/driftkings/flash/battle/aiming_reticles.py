@@ -91,6 +91,10 @@ class CustomCrosshairContainer(CrosshairPanelContainer):
                 return
         except (AttributeError, RuntimeError, TypeError):
             LOG.exception('Could not attach the optional server marker views')
+        # Flash draws a marker before the view is attached, and the native cleanup skips markers without a view.
+        for item in markers.getViewSettings():
+            if not item.hasView:
+                self.as_destroyGunMarkerS(item.name)
         self._CrosshairPanelContainer__clearGunMarkers()
         self._CrosshairPanelContainer__setGunMarkers(GunMarkersComponents(()))
 
