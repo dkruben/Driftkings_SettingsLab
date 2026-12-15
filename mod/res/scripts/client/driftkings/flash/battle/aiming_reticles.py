@@ -7,6 +7,7 @@ from gui.Scaleform.daapi.view.battle.shared.crosshair.gm_components import GunMa
 from gui.Scaleform.daapi.view.battle.shared.crosshair.gm_factory import _ControlMarkersFactory
 from gui.Scaleform.daapi.view.battle.shared.crosshair.plugins import (_SETTINGS_KEY_TO_VIEW_ID, _SETTINGS_KEYS,
                                                                       _SETTINGS_VIEWS)
+from gui.Scaleform.daapi.view.external_components import ExternalFlashSettings
 from gui.Scaleform.genConsts.GUN_MARKER_VIEW_CONSTANTS import GUN_MARKER_VIEW_CONSTANTS
 from helpers import dependency
 from skeletons.account_helpers.settings_core import ISettingsCore
@@ -16,6 +17,11 @@ from driftkings.game_constants import GUN_MARKER_TYPE
 from driftkings.logger import get_logger
 
 LOG = get_logger('Driftkings.Flash.Reticles')
+
+# Style 0 is the native reticle. The others are the movie's own styles, counted from 1.
+NATIVE_STYLE = 0
+ARTWORK_STYLES = 6
+ARTWORK_COLOUR = 0x35E0F2
 
 
 def set_state(state):
@@ -123,6 +129,50 @@ class CustomCrosshairContainer(CrosshairPanelContainer):
         return data
 
 
+def _colour(value):
+    try:
+        return int(value.lstrip('#'), 16) & 0xFFFFFF
+    except (AttributeError, ValueError):
+        return ARTWORK_COLOUR
+
+
+class ArtworkCrosshairContainer(CustomCrosshairContainer):
+    """Server markers with Driftkings artwork. The movie draws markers and no other crosshair part."""
+    EXTERNAL_FLASH_SETTINGS = ExternalFlashSettings('driftkingsServerReticle', 'driftkingsreticle.swf', 'root.main', None)
+    # They place, hide and feed the markers. Every other plugin needs the native movie.
+    PLUGINS = ('core', 'events', 'gunMarkersInvalidate')
+
+    def _getPlugins(self):
+        native = super(ArtworkCrosshairContainer, self)._getPlugins()
+        return dict((name, native[name]) for name in self.PLUGINS)
+
+    def createComponent(self, *args, **kwargs):
+        super(ArtworkCrosshairContainer, self).createComponent(*args, **kwargs)
+        # Without an init callback the plugins start at once, and they need the pixel size modes set here.
+        self._CrosshairPanelContainer__configure()
+
+    def _populate(self):
+        settings = self.customSettings
+        self.flashObject.as_setStyle(settings['style'] - 1, _colour(settings['colour']), settings['size'] / 100.0,
+                                     settings['mixing'] / 100.0, settings['gunTag'] / 100.0)
+        super(ArtworkCrosshairContainer, self)._populate()
+
+    def _setSharedLayout(self):
+        pass
+
+    def as_setViewS(self, viewId, settingId):
+        pass
+
+    def as_setSizeS(self, width, height):
+        pass
+
+    def as_recreateDeviceS(self, offsetX, offsetY):
+        pass
+
+    def as_setZoomS(self, zoomStr, zoomFactor):
+        pass
+
+
 class _CustomServerControlMarkersFactory(_ControlMarkersFactory):
     def _getMarkerType(self):
         return GUN_MARKER_TYPE.SERVER
@@ -164,6 +214,21 @@ class _CustomServerControlMarkersFactory(_ControlMarkersFactory):
             componentClass, viewId, markerType, dataProvider, alias, isActive)
 
 
+class _StrategicServerMarkersFactory(_CustomServerControlMarkersFactory):
+    """Only the SPG strategic view, which the artwork does not cover."""
+    def _createArcadeMarker(self, markerType, name):
+        return None
+
+    def create(self, enableSpgStrategicReticle):
+        if not self._vehicleInfo.isSPG():
+            return ()
+        return super(_StrategicServerMarkersFactory, self).create(enableSpgStrategicReticle)
+
+    def _createSPGMarkers(self):
+        return tuple(marker for marker in super(_StrategicServerMarkersFactory, self)._createSPGMarkers()
+                     if marker is not None)
+
+
 def _createComponents(markersInfo, vehiclesInfo, enableSpgStrategicReticle):
     return GunMarkersComponents(_CustomServerControlMarkersFactory(markersInfo, vehiclesInfo, None).create(enableSpgStrategicReticle))
 
@@ -172,8 +237,27 @@ def _overrideComponents(components, markersInfo, vehiclesInfo, enableSpgStrategi
     return GunMarkersComponents(_CustomServerControlMarkersFactory(markersInfo, vehiclesInfo, components).create(enableSpgStrategicReticle))
 
 
+def _createStrategicComponents(markersInfo, vehiclesInfo, enableSpgStrategicReticle):
+    return GunMarkersComponents(_StrategicServerMarkersFactory(markersInfo, vehiclesInfo, None).create(enableSpgStrategicReticle))
+
+
+def _overrideStrategicComponents(components, markersInfo, vehiclesInfo, enableSpgStrategicReticle):
+    return GunMarkersComponents(_StrategicServerMarkersFactory(markersInfo, vehiclesInfo, components).create(enableSpgStrategicReticle))
+
+
 def GetCustomServerCrosshair(customSettings, enableSpgStrategicReticle):
     return CustomCrosshairContainer(_createComponents, _overrideComponents, customSettings, enableSpgStrategicReticle)
+
+
+def getServerCrosshairs(customSettings, enableSpgStrategicReticle):
+    """The containers that show the server reticle in the player's chosen style."""
+    if not NATIVE_STYLE < customSettings['style'] <= ARTWORK_STYLES:
+        return [GetCustomServerCrosshair(customSettings, enableSpgStrategicReticle)]
+    containers = [ArtworkCrosshairContainer(_createComponents, _overrideComponents, customSettings, False)]
+    if enableSpgStrategicReticle:
+        containers.append(CustomCrosshairContainer(_createStrategicComponents, _overrideStrategicComponents,
+                                                   customSettings, True))
+    return containers
 
 
 @override(SharedPage, '__init__')
@@ -183,8 +267,8 @@ def new_SharedPage_init(func, self, components=None, external=None):
         return
     try:
         if reticle.prepareServerReticle():
-            self._external.append(GetCustomServerCrosshair(reticle.customServerReticleSettings,
-                                                           reticle.enableSpgStrategicReticle))
+            self._external.extend(getServerCrosshairs(reticle.customServerReticleSettings,
+                                                      reticle.enableSpgStrategicReticle))
     except Exception:
         reticle.releaseServerReticle()
         LOG.exception('Could not initialize the server reticle')

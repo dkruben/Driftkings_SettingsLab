@@ -44,6 +44,21 @@ class LocalizedControlTests(LocalizedControlsFixture):
                             missing.append((code, config.NAME, declaration.get('varName')))
         self.assertEqual(missing, [])
 
+    def test_reticle_options_follow_the_chosen_style(self):
+        from driftkings.settings.dependencies import option_dependencies
+        self.text = self.documents['en']
+        config = next(item for item in self.definitions if item.NAME == 'aiming_reticles')()
+        controls = [item for column in config.getControlColumns() for item in column]
+        styles = next(item for item in controls if item['varName'] == 'serverReticleStyle')['options']
+        self.assertEqual([item['label'] for item in styles],
+                         ['Native', 'Chevron', 'Arc', 'Needle', 'Diamond', 'Corners', 'Dash'])
+        parents = option_dependencies(config.NAME, controls)
+        for name in ('serverReticleColor', 'serverReticleSize'):
+            self.assertEqual(parents[name]['serverReticleStyle'], list(range(1, len(styles))))
+        for name in ('serverReticleAimingCircleShape', 'serverReticleGunMarkerShape'):
+            self.assertEqual(parents[name]['serverReticleStyle'], [0])
+        self.assertEqual(parents['serverReticleStyle'], {'showClientAndServerReticleBeta': [True]})
+
     def test_nested_fields_share_descriptions_by_property(self):
         keys = self.schema.description_keys(['carousel', 'normal', 'fields', 'tankName', 'dx'])
         self.assertEqual(keys, ['UI_tooltip_tankName_dx', 'UI_tooltip_fields_dx', 'UI_tooltip_dx'])

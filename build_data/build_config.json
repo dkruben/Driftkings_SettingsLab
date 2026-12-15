@@ -95,6 +95,7 @@
           "native_document_ratingplayers_0": "build_data/patches/production/native_document_ratingplayers_0.eu1011.json",
           "battle_flash": "flash_source/shared/swc/manifest.eu1011.json",
           "panels_flash": "flash_source/shared/swc/manifest.eu1011.json",
+          "reticle_flash": "flash_source/shared/swc/manifest.eu1011.json",
           "vehicle_markers_flash": "flash_source/vehicle_markers/native-lock.eu1011.json"
         }
       }
@@ -171,6 +172,20 @@
       "width": 1024,
       "height": 768,
       "fps": 30
+    },
+    "reticle_flash": {
+      "kind": "flash",
+      "entrypoint": "flash_source/reticle/src/driftkingsreticle.as",
+      "source_paths": [
+        "flash_source/reticle/src"
+      ],
+      "library_manifest": "flash_source/shared/swc/manifest.json",
+      "output": "build/flash/driftkingsreticle.swf",
+      "target_player": "11.1",
+      "swf_version": 14,
+      "width": 1024,
+      "height": 768,
+      "fps": 60
     },
     "carousel_bridge": {
       "kind": "gameface_patch",

@@ -3,6 +3,7 @@
 import collections
 import json
 import os
+import re
 
 from support import Event, RuntimeTest, Settings, game_source, module, stub
 
@@ -91,6 +92,80 @@ class Rotator(object):
             self.requests.append(value)
 
 
+class CrosshairPanelContainer(object):
+    """Native container order: the movie is created, bound to Python, populated and then set up."""
+    EXTERNAL_FLASH_SETTINGS = 'native'
+
+    def __init__(self):
+        self.log, self.movie, self.settings = [], None, self.EXTERNAL_FLASH_SETTINGS
+        self.plugins = self._getPlugins()
+
+    @property
+    def flashObject(self):
+        return self.movie
+
+    def _getPlugins(self):
+        return dict((name, name + ' plugin') for name in ('core', 'events', 'gunMarkersInvalidate', 'settings', 'ammo'))
+
+    def createComponent(self, swf):
+        self.log.append('create')
+
+    def __configure(self):
+        self.log.append('configure')
+
+    def createExternalComponent(self):
+        self.createComponent(swf=self.settings)
+        self._populate()
+        self.__configure()
+
+    def _setSharedLayout(self):
+        self.movie.as_setSharedLayout(1)
+
+    def _populate(self):
+        self.log.append('populate')
+        self.movie.as_populate()
+        self._setSharedLayout()
+        self.as_setScaleS(2.0)
+        self.as_setViewS(1, 1)
+        self.as_setSizeS(1920, 1080)
+        self.as_recreateDeviceS(0, 0)
+        self.as_setZoomS('', 0)
+        self.as_isFadedS(True)
+        self.as_createGunMarkerS(1, 'GunMarkerUI', 'arcade-SERVER')
+        self.as_destroyGunMarkerS('arcade-SERVER')
+        self.movie.as_dispose()
+
+
+def _forward(name):
+    return lambda self, *args: getattr(self.movie, name)(*args)
+
+
+for _name in ('as_setScale', 'as_setView', 'as_setSize', 'as_recreateDevice', 'as_setZoom', 'as_isFaded',
+              'as_createGunMarker', 'as_destroyGunMarker'):
+    setattr(CrosshairPanelContainer, _name + 'S', _forward(_name))
+
+
+class Movie(object):
+    """Offers exactly the methods that the reticle movie declares, with their argument counts."""
+    with open(os.path.join(ROOT, 'flash_source', 'reticle', 'src', 'driftkings', 'reticle', 'ReticlePanel.as'),
+              'rb') as _stream:
+        METHODS = dict((name, len([item for item in arguments.split(',') if item.strip()])) for name, arguments in
+                       re.findall(r'public function (as_\w+)\(([^)]*)\)', _stream.read().decode('utf-8')))
+
+    def __init__(self, log):
+        self.log = log
+
+    def __getattr__(self, name):
+        if name not in self.METHODS:
+            raise AttributeError(name)
+
+        def call(*args):
+            if len(args) != self.METHODS[name]:
+                raise TypeError(name)
+            self.log.append((name,) + args)
+        return call
+
+
 class AimingReticlesTests(RuntimeTest):
     def setUp(self):
         super(AimingReticlesTests, self).setUp()
@@ -142,7 +217,9 @@ class AimingReticlesTests(RuntimeTest):
             'gui.Scaleform.daapi.view.battle.shared.crosshair.gm_factory': native,
             'gui.Scaleform.daapi.view.battle.shared.crosshair.gm_components': module(
                 GunMarkersComponents=MarkerSet),
-            'gui.Scaleform.daapi.view.battle.shared.crosshair': module(gm_factory=native, CrosshairPanelContainer=object),
+            'gui.Scaleform.daapi.view.battle.shared.crosshair': module(
+                gm_factory=native, CrosshairPanelContainer=CrosshairPanelContainer),
+            'gui.Scaleform.daapi.view.external_components': module(ExternalFlashSettings=lambda *args: args),
             'gui.Scaleform.genConsts.GUN_MARKER_VIEW_CONSTANTS': module(GUN_MARKER_VIEW_CONSTANTS=constants),
             'driftkings.game_constants': self.constants,
         })
@@ -575,6 +652,75 @@ class AimingReticlesTests(RuntimeTest):
         self.info.serverSPGMarkerDataProvider = object()
         self.assertEqual(factory.create(False), ('arcade',))
         self.assertEqual(factory.create(True), ('arcade', 'strategic'))
+
+    def crosshairs(self, spg=False, **changes):
+        self.change(showClientAndServerReticleBeta=True, showServerSpgStrategicReticle=spg, **changes)
+        page = module(_external=['native'])
+        self.initPage(lambda *args: None, page)
+        self.assertEqual(page._external[0], 'native')
+        return page._external[1:]
+
+    def test_native_style_is_the_default_and_the_fallback(self):
+        self.assertEqual(DEFAULTS['serverReticleStyle'], 0)
+        native, artwork = self.flash['CustomCrosshairContainer'], self.flash['ArtworkCrosshairContainer']
+        for style in (0, -1, 7):
+            containers = self.crosshairs(spg=True, serverReticleStyle=style)
+            self.assertEqual([type(item) for item in containers], [native], style)
+            self.assertTrue(containers[0].enableSpgStrategicReticle)
+            self.assertEqual(containers[0].settings, 'native')
+        for style in range(1, 7):
+            self.assertEqual([type(item) for item in self.crosshairs(serverReticleStyle=style)], [artwork], style)
+
+    def test_artwork_keeps_the_native_marker_in_the_strategic_view(self):
+        artwork, strategic = self.crosshairs(spg=True, serverReticleStyle=2)
+        self.assertIs(type(strategic), self.flash['CustomCrosshairContainer'])
+        self.assertFalse(artwork.enableSpgStrategicReticle)
+        self.info.clientSPGMarkerDataProvider = self.info.serverSPGMarkerDataProvider = object()
+        NativeFactory.linkages = self.linkages
+        self.addCleanup(delattr, NativeFactory, 'linkages')
+        NativeFactory._createArcadeMarker = lambda factory, kind, name: factory._createMarker(
+            Marker, 'ARCADE', kind, factory._markersInfo.serverMarkerDataProvider, name)
+        NativeFactory._createSPGMarker = lambda factory, kind, name: factory._createMarker(
+            Marker, 'STRATEGIC', kind, factory._markersInfo.serverSPGMarkerDataProvider, name)
+        self.addCleanup(delattr, NativeFactory, '_createArcadeMarker')
+        self.addCleanup(delattr, NativeFactory, '_createSPGMarker')
+
+        def views(container, spg):
+            vehicle = module(isSPG=lambda: spg)
+            return [item.view for item in container.createMarkers(self.info, vehicle, container.enableSpgStrategicReticle)]
+        self.assertEqual((views(artwork, True), views(strategic, True)), (['ARCADE'], ['STRATEGIC']))
+        self.assertEqual((views(artwork, False), views(strategic, False)), (['ARCADE', 'SNIPER'], []))
+        self.info.serverSPGMarkerDataProvider = None
+        self.assertEqual((views(artwork, True), views(strategic, True)), (['ARCADE'], []))
+
+    def test_artwork_movie_is_ready_before_markers_and_gets_only_its_own_methods(self):
+        artwork, = self.crosshairs(serverReticleStyle=3, serverReticleColor='#FF8000', serverReticleSize=150,
+                                   serverReticleAimingCircleOpacity=40, serverReticleGunMarkerOpacity=80)
+        self.assertEqual(artwork.settings, ('driftkingsServerReticle', 'driftkingsreticle.swf', 'root.main', None))
+        self.assertEqual(sorted(artwork.plugins), ['core', 'events', 'gunMarkersInvalidate'])
+        artwork.movie = Movie(artwork.log)
+        artwork.createExternalComponent()
+        self.assertEqual(artwork.log, [
+            'create', 'configure', ('as_setStyle', 2, 0xFF8000, 1.5, 0.4, 0.8), 'populate', ('as_populate',),
+            ('as_setScale', 2.0), ('as_isFaded', True), ('as_createGunMarker', 1, 'GunMarkerUI', 'arcade-SERVER'),
+            ('as_destroyGunMarker', 'arcade-SERVER'), ('as_dispose',), 'configure'])
+
+    def test_unreadable_colour_uses_the_default(self):
+        colour = self.flash['_colour']
+        self.assertEqual(colour(DEFAULTS['serverReticleColor']), self.flash['ARTWORK_COLOUR'])
+        self.assertEqual(colour('00FF00'), 0x00FF00)
+        for value in ('', 'blue', None, 7):
+            self.assertEqual(colour(value), self.flash['ARTWORK_COLOUR'])
+
+    def test_two_server_containers_share_one_owner(self):
+        self.change(showClientAndServerReticleBeta=True, showServerSpgStrategicReticle=True, serverReticleStyle=1)
+        page = module(_external=[])
+        for unused in range(2):
+            self.initPage(lambda *args: None, page)
+        self.assertEqual(len(page._external), 2)
+        dispose = self.flashHooks.get('SharedPage', '_dispose')
+        dispose(lambda owner: owner._external[:], page)
+        self.assertFalse(self.reticle.showClientAndServerReticle)
 
     def test_invalidation_clears_last_server_views_until_native_source_returns(self):
         self.enableBeta()

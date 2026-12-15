@@ -25,6 +25,13 @@
       "entrypoint": "battle.aiming_reticles",
       "config_files": [
         "default/aiming_reticles.json"
+      ],
+      "assets": [
+        {
+          "source": "build/flash/driftkingsreticle.swf",
+          "target": "res/gui/flash/driftkingsreticle.swf",
+          "generator": "reticle_flash"
+        }
       ]
     },
     "artillery_blast_radius": {

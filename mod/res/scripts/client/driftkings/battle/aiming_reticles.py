@@ -78,7 +78,10 @@ class ReticleState(object):
         for field, key in (('gunTag', AIMING_RETICLES.SERVER_RETICLE_GUN_MARKER_OPACITY),
                            ('gunTagType', AIMING_RETICLES.SERVER_RETICLE_GUN_MARKER_SHAPE),
                            ('mixing', AIMING_RETICLES.SERVER_RETICLE_AIMING_CIRCLE_OPACITY),
-                           ('mixingType', AIMING_RETICLES.SERVER_RETICLE_AIMING_CIRCLE_SHAPE)):
+                           ('mixingType', AIMING_RETICLES.SERVER_RETICLE_AIMING_CIRCLE_SHAPE),
+                           ('style', AIMING_RETICLES.SERVER_RETICLE_STYLE),
+                           ('colour', AIMING_RETICLES.SERVER_RETICLE_COLOR),
+                           ('size', AIMING_RETICLES.SERVER_RETICLE_SIZE)):
             if full or affects(changes, key):
                 self.customServerReticleSettings[field] = data[key]
         if full or affects(changes, AIMING_RETICLES.SHOW_SERVER_SPG_STRATEGIC_RETICLE):
