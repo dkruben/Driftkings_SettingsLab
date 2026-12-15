@@ -40,7 +40,11 @@ def _sendPanelMessage(text, colour, panel, arena):
     app = ServicesLocator.appLoader.getDefBattleApp()
     battle_page = app.containerManager.getContainer(WindowLayer.VIEW).getView() if app is not None else None
     if battle_page is not None:
-        getattr(battle_page.components['battle%sMessages' % panel], 'as_show%sMessageS' % colour, None)(None, text)
+        # Event pages (for example GrinchBattlePage) register no native message panels.
+        component = battle_page.components.get('battle%sMessages' % panel)
+        show = getattr(component, 'as_show%sMessageS' % colour, None)
+        if show is not None:
+            show(None, text)
     else:
         callback(0.5, partial(_sendPanelMessage, text, colour, panel, arena))
 
