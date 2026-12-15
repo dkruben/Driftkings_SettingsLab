@@ -7,8 +7,10 @@ from gui.Scaleform.daapi.view.battle.shared.crosshair.gm_components import GunMa
 from gui.Scaleform.daapi.view.battle.shared.crosshair.gm_factory import _ControlMarkersFactory
 from gui.Scaleform.daapi.view.battle.shared.crosshair.plugins import (_SETTINGS_KEY_TO_VIEW_ID, _SETTINGS_KEYS,
                                                                       _SETTINGS_VIEWS)
+from gui.Scaleform.daapi.view.battle.shared.crosshair.settings import CROSSHAIR_ITEM_PATH_FORMAT, CROSSHAIR_RADIUS_MC_NAME
 from gui.Scaleform.daapi.view.external_components import ExternalFlashSettings
 from gui.Scaleform.genConsts.GUN_MARKER_VIEW_CONSTANTS import GUN_MARKER_VIEW_CONSTANTS
+from gui.battle_control.battle_constants import CROSSHAIR_VIEW_ID
 from helpers import dependency
 from skeletons.account_helpers.settings_core import ISettingsCore
 
@@ -22,6 +24,8 @@ LOG = get_logger('Driftkings.Flash.Reticles')
 NATIVE_STYLE = 0
 ARTWORK_STYLES = 6
 ARTWORK_COLOUR = 0x35E0F2
+VIEW_NAMES = {CROSSHAIR_VIEW_ID.ARCADE: 'arcade', CROSSHAIR_VIEW_ID.SNIPER: 'sniper',
+              CROSSHAIR_VIEW_ID.STRATEGIC: 'strategic'}
 
 
 def set_state(state):
@@ -85,18 +89,52 @@ class CustomCrosshairContainer(CrosshairPanelContainer):
     def _installMarkers(self, markers):
         # Flash can reject a linkage even when the Python registry contains it.
         # Keep an empty native set so the next invalidation can retry normally.
+        created = [item.name for item in markers.getViewSettings() if not item.hasView]
         try:
             self._CrosshairPanelContainer__setGunMarkers(markers)
+            self._logMarkers(markers, created)
             if all(item.hasView for item in markers.getViewSettings()):
                 return
-        except (AttributeError, RuntimeError, TypeError):
+        except (AttributeError, RuntimeError, TypeError) as error:
             LOG.exception('Could not attach the optional server marker views')
+            self._logMarkers(markers, created, error)
         # Flash draws a marker before the view is attached, and the native cleanup skips markers without a view.
         for item in markers.getViewSettings():
             if not item.hasView:
                 self.as_destroyGunMarkerS(item.name)
         self._CrosshairPanelContainer__clearGunMarkers()
         self._CrosshairPanelContainer__setGunMarkers(GunMarkersComponents(()))
+
+    def _logMarkers(self, markers, created, error=None):
+        # Temporary diagnostic: what Python and the engine find for each new marker. It changes nothing.
+        try:
+            for item in markers.getViewSettings():
+                if item.name not in created:
+                    continue
+                path = CROSSHAIR_ITEM_PATH_FORMAT.format(item.name)
+                if item.hasView:
+                    result = 'accepted'
+                elif error is not None and path in str(error):
+                    result = 'rejected'
+                else:
+                    # Not called, or it failed with an error that does not name this marker.
+                    result = 'no result'
+                strategic = item.viewID == CROSSHAIR_VIEW_ID.STRATEGIC
+                LOG.info('Marker check: movie=%s style=%s mode=%s path=%s marker=%s %s=%s %s=%s',
+                         self.EXTERNAL_FLASH_SETTINGS.url, self.customSettings.get('style'),
+                         VIEW_NAMES.get(item.viewID, item.viewID), path, self._findMember(path),
+                         CROSSHAIR_RADIUS_MC_NAME, self._findMember(path + '.' + CROSSHAIR_RADIUS_MC_NAME),
+                         'WGSPGCrosshairFlash' if strategic else 'WGCrosshairFlash', result)
+        except Exception as failure:
+            LOG.warning('Marker check failed: %r', failure)
+
+    def _findMember(self, path):
+        # Python may not resolve the engine's _level0 prefix, so a missing object is also tried without it.
+        if self.getMember(path):
+            return 'found'
+        if self.getMember(path.replace('_level0.', '', 1)):
+            return 'found without _level0'
+        return 'missing'
 
     def setSettings(self, _):
         self.as_setSettingsS(self.getSettingsVo())

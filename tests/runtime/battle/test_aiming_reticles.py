@@ -11,6 +11,7 @@ ROOT = os.path.join(os.path.dirname(__file__), '..', '..', '..')
 with open(os.path.join(ROOT, 'res', 'configs', 'driftkings', 'default', 'aiming_reticles.json'), 'rb') as stream:
     DEFAULTS = json.loads(stream.read().decode('utf-8-sig'))
 MarkerInfo = collections.namedtuple('MarkerInfo', ('size', 'dualAccSize', 'position', 'direction', 'sizeOffset'))
+FlashSettings = collections.namedtuple('FlashSettings', ('alias', 'url', 'rootPath', 'initCallback'))
 MODES = module(ARCADE='arcade', STRATEGIC='strategic', SNIPER='sniper', ARTY='arty')
 
 
@@ -29,6 +30,16 @@ class Marker(object):
 class MarkerSet(tuple):
     def getViewSettings(self):
         return [module(hasView=bool(item), name='marker %d' % index) for index, item in enumerate(self)]
+
+
+class NewMarkers(object):
+    """An arcade and a sniper marker. The native container attaches the missing views."""
+    def __init__(self, *attached):
+        self.items = [module(hasView=name in attached, name=name + '-SERVER', viewID=view)
+                      for view, name in enumerate(('arcade', 'sniper'), 1)]
+
+    def getViewSettings(self):
+        return self.items
 
 
 class NativeFactory(object):
@@ -219,7 +230,11 @@ class AimingReticlesTests(RuntimeTest):
                 GunMarkersComponents=MarkerSet),
             'gui.Scaleform.daapi.view.battle.shared.crosshair': module(
                 gm_factory=native, CrosshairPanelContainer=CrosshairPanelContainer),
-            'gui.Scaleform.daapi.view.external_components': module(ExternalFlashSettings=lambda *args: args),
+            'gui.Scaleform.daapi.view.battle.shared.crosshair.settings': module(
+                CROSSHAIR_ITEM_PATH_FORMAT='_level0.root.main.{}', CROSSHAIR_RADIUS_MC_NAME='radiusMC'),
+            'gui.battle_control.battle_constants': module(
+                CROSSHAIR_VIEW_ID=module(ARCADE=1, SNIPER=2, STRATEGIC=3)),
+            'gui.Scaleform.daapi.view.external_components': module(ExternalFlashSettings=FlashSettings),
             'gui.Scaleform.genConsts.GUN_MARKER_VIEW_CONSTANTS': module(GUN_MARKER_VIEW_CONSTANTS=constants),
             'driftkings.game_constants': self.constants,
         })
@@ -614,6 +629,67 @@ class AimingReticlesTests(RuntimeTest):
         container._installMarkers(MarkerSet(('arcade', 'sniper')))
         self.assertEqual(changes[-1], ('arcade', 'sniper'))
         self.assertEqual(changes.count('clear'), 1)
+
+    def markerContainer(self, style=4, members=(), error=None):
+        """A server container whose movie holds the given members. The engine rejects the first marker on error."""
+        self.enableBeta()
+        container = self.flash['getServerCrosshairs'](dict(style=style), False)[0]
+        log = []
+
+        def attach(markers):
+            log.append('attach')
+            for item in markers.getViewSettings():
+                if not item.hasView and error is not None:
+                    raise error
+                item.hasView = True
+        container._CrosshairPanelContainer__setGunMarkers = attach
+        container._CrosshairPanelContainer__clearGunMarkers = lambda: log.append('clear')
+        container.as_destroyGunMarkerS = lambda name: log.append('destroy ' + name)
+        container.getMember = lambda path: path in members
+        container.EXTERNAL_FLASH_SETTINGS = FlashSettings(None, 'movie.swf', None, None)
+        self.flash['GunMarkersComponents'] = lambda markers: NewMarkers('arcade', 'sniper')
+        self.flash['LOG'] = module(info=lambda text, *args: log.append(text % args),
+                                   warning=lambda text, *args: log.append(text % args),
+                                   exception=lambda text: log.append('exception'))
+        return container, log
+
+    def test_marker_check_reports_the_lookup_and_the_engine_result(self):
+        root = '_level0.root.main.'
+        container, log = self.markerContainer(style=0, members=(
+            root + 'arcade-SERVER', root + 'arcade-SERVER.radiusMC', 'root.main.sniper-SERVER'))
+        container._installMarkers(NewMarkers())
+        self.assertEqual(log, [
+            'attach',
+            'Marker check: movie=movie.swf style=0 mode=arcade path=' + root + 'arcade-SERVER marker=found '
+            'radiusMC=found WGCrosshairFlash=accepted',
+            'Marker check: movie=movie.swf style=0 mode=sniper path=' + root + 'sniper-SERVER '
+            'marker=found without _level0 radiusMC=missing WGCrosshairFlash=accepted'])
+
+    def test_marker_check_runs_before_a_rejected_marker_is_removed(self):
+        path = '_level0.root.main.arcade-SERVER'
+        error = TypeError("gunMarkerPath='%s'" % path)
+        container, log = self.markerContainer(members=(path,), error=error)
+        container._installMarkers(NewMarkers())
+        self.assertEqual(log, [
+            'attach', 'exception',
+            'Marker check: movie=movie.swf style=4 mode=arcade path=' + path + ' marker=found radiusMC=missing '
+            'WGCrosshairFlash=rejected',
+            'Marker check: movie=movie.swf style=4 mode=sniper path=_level0.root.main.sniper-SERVER marker=missing '
+            'radiusMC=missing WGCrosshairFlash=no result',
+            'destroy arcade-SERVER', 'destroy sniper-SERVER', 'clear', 'attach'])
+
+    def test_marker_check_skips_reused_markers_and_never_breaks_the_reticle(self):
+        container, log = self.markerContainer()
+        container._installMarkers(NewMarkers('arcade', 'sniper'))
+        self.assertEqual(log, ['attach'])
+
+        def fail(path):
+            raise RuntimeError('lookup')
+        container.getMember = fail
+        markers = NewMarkers()
+        container._installMarkers(markers)
+        self.assertTrue(all(item.hasView for item in markers.items))
+        self.assertEqual([line[:19] for line in log], ['attach', 'attach', 'Marker check failed'])
 
     def test_unknown_or_missing_variant_never_uses_generic_server_views(self):
         self.enableBeta()
