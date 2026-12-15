@@ -143,7 +143,7 @@ CURRENT_TARGETS = {"na1012": {"realm": "NA", "build": "1012"},
 RETICLE_GENERATOR = {
     'kind': 'flash', 'entrypoint': 'flash_source/reticle/src/driftkingsreticle.as',
     'source_paths': ['flash_source/reticle/src'], 'library_manifest': 'flash_source/shared/swc/manifest.json',
-    'output': 'build/flash/driftkingsreticle.swf', 'target_player': '11.1', 'swf_version': 14,
+    'output': 'build/flash/driftkingsreticle.swf', 'target_player': '11.1', 'swf_version': 11,
     'width': 1024, 'height': 768, 'fps': 60}
 
 
