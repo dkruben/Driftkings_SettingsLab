@@ -4,6 +4,7 @@ import collections
 import json
 import os
 import re
+import struct
 
 from support import Event, RuntimeTest, Settings, game_source, module, stub
 
@@ -11,6 +12,7 @@ ROOT = os.path.join(os.path.dirname(__file__), '..', '..', '..')
 with open(os.path.join(ROOT, 'res', 'configs', 'driftkings', 'default', 'aiming_reticles.json'), 'rb') as stream:
     DEFAULTS = json.loads(stream.read().decode('utf-8-sig'))
 MarkerInfo = collections.namedtuple('MarkerInfo', ('size', 'dualAccSize', 'position', 'direction', 'sizeOffset'))
+ViewSettings = collections.namedtuple('ViewSettings', ('viewID', 'linkage', 'name', 'hasView'))
 FlashSettings = collections.namedtuple('FlashSettings', ('alias', 'url', 'rootPath', 'initCallback'))
 MODES = module(ARCADE='arcade', STRATEGIC='strategic', SNIPER='sniper', ARTY='arty')
 
@@ -74,6 +76,64 @@ class NativeFactory(object):
             item.setDataProvider(kind, provider)
             return item
         return cls(kind, view, name, self.linkages[name], provider, isActive)
+
+
+class MarkerComponent(object):
+    """Native marker state without its movie view."""
+    def __init__(self, kind, view, name, linkage, provider, active=False):
+        self._markerType, self._viewID, self._name, self._linkage = kind, view, name, linkage
+        self._dataProvider, self._isActive, self._scale, self._view = provider, active, 1.0, None
+
+    def getName(self):
+        return self._name
+
+    def getViewSettings(self):
+        return ViewSettings(self._viewID, self._linkage, self._name, self._view is not None)
+
+    def setScale(self, scale):
+        self._scale = scale
+
+    def setDataProvider(self, kind, provider):
+        self._markerType, self._dataProvider = kind, provider
+
+    def destroy(self):
+        self._dataProvider = None
+
+
+class Item(object):
+    """An engine GUI component, as far as the texture marker uses one."""
+    eSizeMode, ePositionMode = module(PIXEL='pixel size'), module(CLIP='clip position')
+    eMaterialFX = module(SOLID='solid', BLEND='blend')
+
+    def __init__(self, texture):
+        self.texture, self.children, self.position, self.visible = texture, {}, [0, 0, 0], True
+
+    def addChild(self, item, name):
+        self.children[name] = item
+
+    def addShader(self, shader, name):
+        setattr(self, name, shader)
+
+
+class Screen(object):
+    """The engine's GUI module. It keeps the components that the player could see."""
+    Window, Simple = Item, Item
+
+    def __init__(self):
+        self.roots, self.size, self.error = [], (1920.0, 1080.0), None
+
+    def addRoot(self, item):
+        if self.error is not None:
+            raise self.error
+        self.roots.append(item)
+
+    def delRoot(self, item):
+        self.roots.remove(item)
+
+    def screenResolution(self):
+        return self.size
+
+    MatrixShader = WorldToClipMP = staticmethod(lambda: module(target=None, eta=None))
 
 
 class Rotator(object):
@@ -224,10 +284,19 @@ class AimingReticlesTests(RuntimeTest):
         constants = stub('MarkerNames', **dict((name, name) for name in names))
         self.linkages = dict((name, name + '_UI') for name in names)
         native = module(_ControlMarkersFactory=NativeFactory, _GUN_MARKER_LINKAGES=self.linkages)
+        self.screen = Screen()
+
+        class Matrix(object):
+            def setTranslate(self, place):
+                self.place = place
         flash, hooks = game_source('flash/battle/aiming_reticles.py', {
+            'GUI': self.screen,
+            'Math': module(Matrix=Matrix, Vector3=lambda *values: values),
+            'constants': module(SERVER_TICK_LENGTH=0.1),
+            'aih_constants': self.constants,
             'gui.Scaleform.daapi.view.battle.shared.crosshair.gm_factory': native,
             'gui.Scaleform.daapi.view.battle.shared.crosshair.gm_components': module(
-                GunMarkersComponents=MarkerSet),
+                GunMarkerComponent=MarkerComponent, GunMarkersComponents=MarkerSet),
             'gui.Scaleform.daapi.view.battle.shared.crosshair': module(
                 gm_factory=native, CrosshairPanelContainer=CrosshairPanelContainer),
             'gui.Scaleform.daapi.view.battle.shared.crosshair.settings': module(
@@ -630,7 +699,7 @@ class AimingReticlesTests(RuntimeTest):
         self.assertEqual(changes[-1], ('arcade', 'sniper'))
         self.assertEqual(changes.count('clear'), 1)
 
-    def markerContainer(self, style=4, members=(), error=None):
+    def markerContainer(self, style=1, members=(), error=None):
         """A server container whose movie holds the given members. The engine rejects the first marker on error."""
         self.enableBeta()
         container = self.flash['getServerCrosshairs'](dict(style=style), False)[0]
@@ -672,9 +741,9 @@ class AimingReticlesTests(RuntimeTest):
         container._installMarkers(NewMarkers())
         self.assertEqual(log, [
             'attach', 'exception',
-            'Marker check: movie=movie.swf style=4 mode=arcade path=' + path + ' marker=found radiusMC=missing '
+            'Marker check: movie=movie.swf style=1 mode=arcade path=' + path + ' marker=found radiusMC=missing '
             'WGCrosshairFlash=rejected',
-            'Marker check: movie=movie.swf style=4 mode=sniper path=_level0.root.main.sniper-SERVER marker=missing '
+            'Marker check: movie=movie.swf style=1 mode=sniper path=_level0.root.main.sniper-SERVER marker=missing '
             'radiusMC=missing WGCrosshairFlash=no result',
             'destroy arcade-SERVER', 'destroy sniper-SERVER', 'clear', 'attach'])
 
@@ -741,13 +810,15 @@ class AimingReticlesTests(RuntimeTest):
     def test_native_style_is_the_default_and_the_fallback(self):
         self.assertEqual(DEFAULTS['serverReticleStyle'], 0)
         native, artwork = self.flash['CustomCrosshairContainer'], self.flash['ArtworkCrosshairContainer']
+        textures = self.flash['TextureCrosshairContainer']
         for style in (0, -1, 7):
             containers = self.crosshairs(spg=True, serverReticleStyle=style)
             self.assertEqual([type(item) for item in containers], [native], style)
             self.assertTrue(containers[0].enableSpgStrategicReticle)
             self.assertEqual(containers[0].settings, 'native')
         for style in range(1, 7):
-            self.assertEqual([type(item) for item in self.crosshairs(serverReticleStyle=style)], [artwork], style)
+            self.assertEqual([type(item) for item in self.crosshairs(serverReticleStyle=style)],
+                             [textures if style == 4 else artwork], style)
 
     def test_artwork_keeps_the_native_marker_in_the_strategic_view(self):
         artwork, strategic = self.crosshairs(spg=True, serverReticleStyle=2)
@@ -794,6 +865,134 @@ class AimingReticlesTests(RuntimeTest):
         self.assertIn('this[name] = marker;', panel)
         self.assertIn('public class ServerReticle extends MovieClip', marker)
         self.assertIn('public var radiusMC:MovieClip', marker)
+
+    def textureMarkers(self):
+        """The diamond's arcade and sniper markers, from its own factory."""
+        self.enableBeta()
+        NativeFactory.linkages = self.linkages
+        self.addCleanup(delattr, NativeFactory, 'linkages')
+        self.flash['GUN_MARKER_TYPE'] = module(CLIENT=1, SERVER=2)
+        marker = self.flash['TextureGunMarker']
+        self.crosshair = module(onGunMarkerStateChanged=Event())
+        marker.sessionProvider = module(shared=module(crosshair=self.crosshair))
+        marker.serverState = (module(size=0.0), ())
+        self.log = []
+        self.flash['LOG'] = module(info=lambda text, *args: self.log.append(text % args), exception=self.log.append)
+        self.info.serverMarkerDataProvider = module(positionMatrixProvider='server position')
+        created = self.flash['_createTextureComponents'](self.info, module(isSPG=lambda: False), False)
+        self.assertEqual([type(item) for item in created], [marker, marker])
+        # With a view already present, the native container adds nothing to the movie.
+        self.assertTrue(all(item.getViewSettings().hasView for item in created))
+        return created
+
+    def serverSize(self, size, kind=2):
+        self.crosshair.onGunMarkerStateChanged(kind, module(size=size), ())
+
+    def pieces(self):
+        """Distance in pixels from the aim to each piece on the only visible window."""
+        window, = [item for item in self.screen.roots if item.visible]
+        width, height = self.screen.size
+        places = dict((name, item.mover.target.place) for name, item in window.children.items())
+        return dict((name, (round(x * width / 2, 3), round(y * height / 2, 3))) for name, (x, y, _) in places.items())
+
+    def test_texture_marker_follows_the_server_size_without_a_second_correction(self):
+        arcade, sniper = self.textureMarkers()
+        self.assertNotEqual(self.reticle.reticleScaleFactor, 1)
+        arcade.setShown(True)
+        arcade.setActive(True)
+        window, = self.screen.roots
+        self.assertFalse(window.visible)  # Nothing to show before the first server size.
+        self.assertEqual(window.mover.target.target, 'server position')
+        self.assertTrue(window.mover.target.onlyFront)
+        self.serverSize(300.0, kind=1)
+        self.assertFalse(window.visible)  # The client reticle's size is not for this marker.
+        for size, distance in ((60.0, 67.5), (90.0, 97.5), (5000.0, 1087.5), (3.0, 25.5)):
+            self.serverSize(size)
+            self.assertEqual(self.pieces(), {'top': (0, distance), 'right': (distance, 0), 'bottom': (0, -distance),
+                                             'left': (-distance, 0), 'centre': (0, 0)})
+        self.assertEqual(window.children['top'].mover.eta, 0.1)
+        self.assertEqual(self.log, [
+            'Texture marker created: mode=ARCADE open=1',
+            'Texture marker size: mode=ARCADE size=60.0 radius=60.0 screen=1920x1080 scale=1.0 correction=1.355'])
+
+    def test_texture_marker_is_visible_only_in_its_view_and_is_removed_with_it(self):
+        arcade, sniper = self.textureMarkers()
+        for marker in (arcade, sniper):
+            marker.setShown(True)
+        arcade.setActive(True)
+        self.serverSize(60.0)
+        first, = self.screen.roots
+        type(arcade).serverState = (module(size=60.0), ())
+        arcade.setActive(False)
+        sniper.setActive(True)
+        self.assertEqual([item.visible for item in self.screen.roots], [False, True])
+        self.assertIsNone(first.mover.target)
+        self.assertEqual(len(self.crosshair.onGunMarkerStateChanged.handlers), 1)
+        self.serverSize(80.0)
+        self.assertEqual(self.pieces()['top'], (0, 87.5))
+        self.assertFalse(first.visible)
+        sniper.setShown(False)  # The V key.
+        self.serverSize(90.0)
+        self.assertFalse(any(item.visible for item in self.screen.roots))
+        sniper.setShown(True)
+        self.assertEqual([item.visible for item in self.screen.roots], [False, True])
+        for marker in (arcade, sniper):
+            marker.destroy()
+            marker.destroy()
+        self.assertEqual(self.screen.roots, [])
+        self.assertEqual(len(self.crosshair.onGunMarkerStateChanged.handlers), 0)
+        self.assertEqual([line.split(':')[0] + line[-7:] for line in self.log if 'size' not in line], [
+            'Texture marker created open=1', 'Texture marker created open=2',
+            'Texture marker removed open=1', 'Texture marker removed open=0'])
+
+    def test_texture_marker_error_stays_out_of_the_native_aim_code(self):
+        arcade, sniper = self.textureMarkers()
+        self.screen.error = RuntimeError('engine')
+        arcade.setShown(True)
+        arcade.setActive(True)
+        self.screen.error = None
+        sniper.setShown(True)
+        sniper.setActive(True)
+        self.serverSize(60.0)
+        self.screen.size = None
+        self.serverSize(70.0)  # The native event raises again whatever a listener raises.
+        self.assertEqual(self.screen.roots, [])
+        self.assertEqual(len(self.crosshair.onGunMarkerStateChanged.handlers), 0)
+        arcade.setActive(True)
+        sniper.setActive(True)
+        self.assertEqual(self.log.count('Could not draw the texture marker'), 2)
+
+    def test_texture_container_hides_its_markers_with_the_interface(self):
+        base = self.flash['CrosshairPanelContainer']
+        self.addCleanup(delattr, base, 'setVisible')
+        self.addCleanup(delattr, base, 'active')
+        base.setVisible = lambda owner, visible: None
+        base.active = lambda owner, state: setattr(owner, 'isActive', state)
+        container, = self.crosshairs(serverReticleStyle=4)
+        container.isActive = False
+        shown = {}
+        names = ('arcade', 'sniper')
+        markers = module(getViewSettings=lambda: [module(name=name, hasView=True) for name in names],
+                         getComponentByName=lambda name: module(setShown=lambda value: shown.update({name: value})))
+        container._CrosshairPanelContainer__gunMarkers = None
+        container.setVisible(True)  # No markers yet.
+        container._CrosshairPanelContainer__setGunMarkers = lambda value: self.assertEqual(
+            (value, shown), (markers, dict.fromkeys(names, False)))
+        container._installMarkers(markers)
+        container._CrosshairPanelContainer__gunMarkers = markers
+        for change, value, expected in ((container.active, True, True), (container.setVisible, False, False),
+                                        (container.setVisible, True, True), (container.active, False, False)):
+            change(value)
+            self.assertEqual(shown, dict.fromkeys(names, expected))
+
+    def test_texture_files_have_the_size_that_the_marker_expects(self):
+        size = self.flash['TEXTURE_SIZE']
+        for name in [piece[0] for piece in self.flash['TEXTURE_PIECES']]:
+            path = os.path.join(ROOT, 'mod', 'res', *(self.flash['TEXTURE_PATH'] % name).split('/'))
+            with open(path, 'rb') as stream:
+                data = stream.read()
+            self.assertEqual((data[:4], struct.unpack_from('<2I', data, 12)), (b'DDS ', (size, size)), name)
+            self.assertEqual(len(data), 128 + size * size * 4, name)
 
     def test_unreadable_colour_uses_the_default(self):
         colour = self.flash['_colour']

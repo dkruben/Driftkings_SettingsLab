@@ -1,9 +1,15 @@
 # -*- coding: utf-8 -*-
 """Native Flash crosshair containers, AS3 linkages and marker factories."""
+import aih_constants
+from AvatarInputHandler import aih_global_binding
+from constants import SERVER_TICK_LENGTH
+import GUI
+import Math
 from account_helpers.settings_core.settings_constants import GRAPHICS, SPGAim
+from gui import DEPTH_OF_GunMarker
 from gui.Scaleform.daapi.view.battle.shared import SharedPage
 from gui.Scaleform.daapi.view.battle.shared.crosshair import CrosshairPanelContainer, gm_factory
-from gui.Scaleform.daapi.view.battle.shared.crosshair.gm_components import GunMarkersComponents
+from gui.Scaleform.daapi.view.battle.shared.crosshair.gm_components import GunMarkerComponent, GunMarkersComponents
 from gui.Scaleform.daapi.view.battle.shared.crosshair.gm_factory import _ControlMarkersFactory
 from gui.Scaleform.daapi.view.battle.shared.crosshair.plugins import (_SETTINGS_KEY_TO_VIEW_ID, _SETTINGS_KEYS,
                                                                       _SETTINGS_VIEWS)
@@ -13,6 +19,7 @@ from gui.Scaleform.genConsts.GUN_MARKER_VIEW_CONSTANTS import GUN_MARKER_VIEW_CO
 from gui.battle_control.battle_constants import CROSSHAIR_VIEW_ID
 from helpers import dependency
 from skeletons.account_helpers.settings_core import ISettingsCore
+from skeletons.gui.battle_session import IBattleSessionProvider
 
 from driftkings.core.hooks import override
 from driftkings.game_constants import GUN_MARKER_TYPE
@@ -26,6 +33,14 @@ ARTWORK_STYLES = 6
 ARTWORK_COLOUR = 0x35E0F2
 VIEW_NAMES = {CROSSHAIR_VIEW_ID.ARCADE: 'arcade', CROSSHAIR_VIEW_ID.SNIPER: 'sniper',
               CROSSHAIR_VIEW_ID.STRATEGIC: 'strategic'}
+
+# Prototype: the diamond is drawn with engine textures, because the engine rejects the markers of our movie.
+TEXTURE_STYLE = 4
+TEXTURE_PATH = 'gui/serverreticle/diamond/%s.dds'
+TEXTURE_SIZE = 16
+# From the edge of the circle to the middle of a piece, in pixels.
+TEXTURE_GAP = 7.5
+TEXTURE_PIECES = (('top', 0, 1), ('right', 1, 0), ('bottom', 0, -1), ('left', -1, 0), ('centre', 0, 0))
 
 
 def set_state(state):
@@ -215,6 +230,186 @@ class ArtworkCrosshairContainer(CustomCrosshairContainer):
         pass
 
 
+class TextureGunMarker(GunMarkerComponent):
+    """A server marker made of engine textures around the dispersion circle.
+
+    The engine moves the window with the native server provider. Python only sets the size when the server
+    aim changes, and the engine animates it. The window exists from the first use of the view until destroy().
+    """
+    sessionProvider = dependency.descriptor(IBattleSessionProvider)
+    serverState = aih_global_binding.bindRO(aih_global_binding.BINDING_ID.SERVER_GUN_MARKER_STATE)
+    openWindows = 0
+
+    def __init__(self, *args, **kwargs):
+        super(TextureGunMarker, self).__init__(*args, **kwargs)
+        self._window = self._mover = None
+        self._pieces = []
+        self._crosshair = None
+        self._isShown = False
+        self._isBroken = False
+        self._isSampled = False
+
+    def getViewSettings(self):
+        # The native container then leaves this marker out of the movie.
+        return super(TextureGunMarker, self).getViewSettings()._replace(hasView=True)
+
+    def setActive(self, active):
+        self._isActive = active
+        self._guard(self._update)
+
+    def setShown(self, shown):
+        self._isShown = shown
+        self._guard(self._update)
+
+    def setScale(self, scale):
+        super(TextureGunMarker, self).setScale(scale)
+        self._guard(self._update)
+
+    def setDataProvider(self, markerType, dataProvider):
+        super(TextureGunMarker, self).setDataProvider(markerType, dataProvider)
+        self._guard(self._update)
+
+    def destroy(self):
+        self._guard(self._close)
+        super(TextureGunMarker, self).destroy()
+
+    def _guard(self, action, *args):
+        # An error must not reach the native aim code, and a broken marker is not tried again.
+        if self._isBroken:
+            return
+        try:
+            action(*args)
+        except Exception:
+            self._isBroken = True
+            LOG.exception('Could not draw the texture marker')
+            try:
+                self._close()
+            except Exception:
+                LOG.exception('Could not remove the texture marker')
+
+    def _update(self):
+        if not (self._isActive and self._isShown and self._dataProvider is not None):
+            self._hide()
+            return
+        if self._window is None:
+            self._open()
+        self._window.size = GUI.screenResolution()[:2]
+        for item, _, _, _ in self._pieces:
+            item.size = (TEXTURE_SIZE * self._scale, TEXTURE_SIZE * self._scale)
+        position = GUI.WorldToClipMP()
+        position.target = self._dataProvider.positionMatrixProvider
+        position.onlyFront = True
+        self._mover.target = position
+        if self._crosshair is None:
+            self._crosshair = self.sessionProvider.shared.crosshair
+            self._crosshair.onGunMarkerStateChanged += self._onStateChanged
+        self._resize(self.serverState[0].size, 0.0)
+
+    def _hide(self):
+        if self._crosshair is not None:
+            self._crosshair.onGunMarkerStateChanged -= self._onStateChanged
+            self._crosshair = None
+        if self._window is not None:
+            self._window.visible = False
+            self._mover.target = None
+
+    def _open(self):
+        window = GUI.Window('')
+        window.materialFX = GUI.Simple.eMaterialFX.SOLID
+        window.visible = False
+        self._mover = self._prepare(window)
+        self._pieces = []
+        for name, x, y in TEXTURE_PIECES:
+            item = GUI.Simple(TEXTURE_PATH % name)
+            item.materialFX = GUI.Simple.eMaterialFX.BLEND
+            self._pieces.append((item, self._prepare(item), x, y))
+            window.addChild(item, name)
+        window.position[2] = DEPTH_OF_GunMarker
+        GUI.addRoot(window)
+        self._window = window
+        TextureGunMarker.openWindows += 1
+        LOG.info('Texture marker created: mode=%s open=%d', self._mode(), TextureGunMarker.openWindows)
+
+    @staticmethod
+    def _prepare(item):
+        item.heightMode = item.widthMode = GUI.Simple.eSizeMode.PIXEL
+        item.verticalPositionMode = item.horizontalPositionMode = GUI.Simple.ePositionMode.CLIP
+        mover = GUI.MatrixShader()
+        mover.blend = True
+        mover.eta = 0.0
+        item.addShader(mover, 'mover')
+        return mover
+
+    def _close(self):
+        window, self._window = self._window, None
+        if window is not None:
+            # First of all, so that no later error can leave the marker on the screen.
+            GUI.delRoot(window)
+            TextureGunMarker.openWindows -= 1
+            LOG.info('Texture marker removed: mode=%s open=%d', self._mode(), TextureGunMarker.openWindows)
+            self._mover.target = None
+            self._pieces = []
+        self._hide()
+
+    def _onStateChanged(self, markerType, state, *_):
+        if markerType == GUN_MARKER_TYPE.SERVER:
+            self._guard(self._onServerSize, state.size)
+
+    def _onServerSize(self, size):
+        radius = self._resize(size, SERVER_TICK_LENGTH)
+        if radius is not None and not self._isSampled:
+            self._isSampled = True
+            width, height = GUI.screenResolution()[:2]
+            # The correction is already part of the size. It is shown only to read the sample.
+            LOG.info('Texture marker size: mode=%s size=%.1f radius=%.1f screen=%dx%d scale=%.1f correction=%.3f',
+                     self._mode(), size, radius, width, height, self._scale, reticle.reticleScaleFactor)
+
+    def _resize(self, size, duration):
+        """Place the pieces around the native size, which is the circle's radius in pixels."""
+        if size <= 0:
+            return None
+        width, height = GUI.screenResolution()[:2]
+        # The native provider applies the same limits to its own circle.
+        radius = min(max(size, aih_constants.GUN_MARKER_MIN_SIZE * self._scale), min(width, height))
+        distance = 2.0 * (radius + TEXTURE_GAP * self._scale)
+        for _, mover, x, y in self._pieces:
+            # The screen goes from -1 to 1 in both directions.
+            place = Math.Matrix()
+            place.setTranslate(Math.Vector3(x * distance / width, y * distance / height, 0.0))
+            mover.target = place
+            mover.eta = duration
+        self._window.visible = True
+        return radius
+
+    def _mode(self):
+        return VIEW_NAMES.get(self._viewID, self._viewID)
+
+
+class TextureCrosshairContainer(ArtworkCrosshairContainer):
+    """Texture markers live outside the movie, so this container passes its own visibility on to them."""
+    def __init__(self, *args, **kwargs):
+        super(TextureCrosshairContainer, self).__init__(*args, **kwargs)
+        self._isShown = True
+
+    def setVisible(self, visible):
+        super(TextureCrosshairContainer, self).setVisible(visible)
+        self._isShown = visible
+        self._showMarkers(self._CrosshairPanelContainer__gunMarkers)
+
+    def active(self, state):
+        super(TextureCrosshairContainer, self).active(state)
+        self._showMarkers(self._CrosshairPanelContainer__gunMarkers)
+
+    def _installMarkers(self, markers):
+        self._showMarkers(markers)
+        super(TextureCrosshairContainer, self)._installMarkers(markers)
+
+    def _showMarkers(self, markers):
+        if markers is not None:
+            for item in markers.getViewSettings():
+                markers.getComponentByName(item.name).setShown(self._isShown and self.isActive)
+
+
 class _CustomServerControlMarkersFactory(_ControlMarkersFactory):
     def _getMarkerType(self):
         return GUN_MARKER_TYPE.SERVER
@@ -256,6 +451,13 @@ class _CustomServerControlMarkersFactory(_ControlMarkersFactory):
             componentClass, viewId, markerType, dataProvider, alias, isActive)
 
 
+class _TextureServerMarkersFactory(_CustomServerControlMarkersFactory):
+    """The same server markers, providers and names, drawn with textures."""
+    def _createMarker(self, componentClass, viewId, markerType, dataProvider, name, isActive=False):
+        return super(_TextureServerMarkersFactory, self)._createMarker(
+            TextureGunMarker, viewId, markerType, dataProvider, name, isActive)
+
+
 class _StrategicServerMarkersFactory(_CustomServerControlMarkersFactory):
     """Only the SPG strategic view, which the artwork does not cover."""
     def _createArcadeMarker(self, markerType, name):
@@ -279,6 +481,14 @@ def _overrideComponents(components, markersInfo, vehiclesInfo, enableSpgStrategi
     return GunMarkersComponents(_CustomServerControlMarkersFactory(markersInfo, vehiclesInfo, components).create(enableSpgStrategicReticle))
 
 
+def _createTextureComponents(markersInfo, vehiclesInfo, enableSpgStrategicReticle):
+    return GunMarkersComponents(_TextureServerMarkersFactory(markersInfo, vehiclesInfo, None).create(enableSpgStrategicReticle))
+
+
+def _overrideTextureComponents(components, markersInfo, vehiclesInfo, enableSpgStrategicReticle):
+    return GunMarkersComponents(_TextureServerMarkersFactory(markersInfo, vehiclesInfo, components).create(enableSpgStrategicReticle))
+
+
 def _createStrategicComponents(markersInfo, vehiclesInfo, enableSpgStrategicReticle):
     return GunMarkersComponents(_StrategicServerMarkersFactory(markersInfo, vehiclesInfo, None).create(enableSpgStrategicReticle))
 
@@ -295,7 +505,10 @@ def getServerCrosshairs(customSettings, enableSpgStrategicReticle):
     """The containers that show the server reticle in the player's chosen style."""
     if not NATIVE_STYLE < customSettings['style'] <= ARTWORK_STYLES:
         return [GetCustomServerCrosshair(customSettings, enableSpgStrategicReticle)]
-    containers = [ArtworkCrosshairContainer(_createComponents, _overrideComponents, customSettings, False)]
+    if customSettings['style'] == TEXTURE_STYLE:
+        containers = [TextureCrosshairContainer(_createTextureComponents, _overrideTextureComponents, customSettings, False)]
+    else:
+        containers = [ArtworkCrosshairContainer(_createComponents, _overrideComponents, customSettings, False)]
     if enableSpgStrategicReticle:
         containers.append(CustomCrosshairContainer(_createStrategicComponents, _overrideStrategicComponents,
                                                    customSettings, True))

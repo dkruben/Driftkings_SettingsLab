@@ -31,7 +31,8 @@
           "source": "build/flash/driftkingsreticle.swf",
           "target": "res/gui/flash/driftkingsreticle.swf",
           "generator": "reticle_flash"
-        }
+        },
+        "mod/res/gui/serverreticle/**"
       ]
     },
     "artillery_blast_radius": {
