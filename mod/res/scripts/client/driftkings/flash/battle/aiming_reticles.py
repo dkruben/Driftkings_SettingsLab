@@ -197,4 +197,5 @@ def new_SharedPage_dispose(func, self):
         return func(self)
     finally:
         if ownsReticle:
-            reticle.releaseServerReticle()
+            # The gun rotator stops with the arena and restores itself.
+            reticle.releaseServerReticle(restoreAim=False)

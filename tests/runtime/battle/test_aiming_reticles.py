@@ -64,6 +64,33 @@ class NativeFactory(object):
         return cls(kind, view, name, self.linkages[name], provider, isActive)
 
 
+class Rotator(object):
+    """Native gun rotator: start reads the stored option, and a changed value asks the server."""
+    def __init__(self, option, started=False):
+        self.option, self._VehicleGunRotator__isStarted = option, started
+        self._show, self.requests = False, []
+
+    def start(self):
+        self.showServerMarker = self.option()
+        self._VehicleGunRotator__isStarted = True
+        return 'native'
+
+    def applySettings(self, diff):
+        if 'useServerAim' in diff:
+            self.showServerMarker = diff['useServerAim']
+        return sorted(diff)
+
+    @property
+    def showServerMarker(self):
+        return self._show
+
+    @showServerMarker.setter
+    def showServerMarker(self, value):
+        if self._show != value:
+            self._show = value
+            self.requests.append(value)
+
+
 class AimingReticlesTests(RuntimeTest):
     def setUp(self):
         super(AimingReticlesTests, self).setUp()
@@ -76,6 +103,7 @@ class AimingReticlesTests(RuntimeTest):
                            applySettings=self.account.update, applyStorages=self.writes.append,
                            confirmChanges=self.writes.append, clearStorages=lambda: self.writes.append('clear'))
         self.playing = False
+        self.rotator = Rotator(lambda: self.account['useServerAim'])
         self.info = module(isServerMarkerActivated=True, isClientMarkerActivated=True,
                            serverMarkerDataProvider=object(), clientMarkerDataProvider=object())
         self.constants = stub('aih_constants', GUN_MARKER_MIN_SIZE=32, CTRL_MODE_NAME=MODES)
@@ -99,6 +127,7 @@ class AimingReticlesTests(RuntimeTest):
                                                 DependencyError=LookupError)),
             'skeletons.account_helpers.settings_core': module(ISettingsCache='cache', ISettingsCore='core'),
             'BattleReplay': module(isPlaying=lambda: self.playing),
+            'BigWorld': module(player=lambda: module(gunRotator=self.rotator)),
             'gui.battle_control.controllers.crosshair_proxy': module(GunMarkersSetInfo=lambda: self.info),
         }, real=('driftkings._constants',))
         self.reticle = self.api['reticle']
@@ -158,14 +187,13 @@ class AimingReticlesTests(RuntimeTest):
         self.assertFalse(self.core.isChangesConfirmed)
         self.assertEqual(self.writes, [])
 
-    def test_beta_does_not_enable_native_preference(self):
+    def test_beta_works_without_the_native_option_and_never_writes_it(self):
         self.change(showClientAndServerReticleBeta=True)
-        active = self.openPage()
+        self.assertTrue(self.openPage())
         self.assertAccount(False)
-        self.assertFalse(active)
-        self.assertEqual(self.factory._GUN_MARKER_LINKAGES, {'native': 'linkage'})
+        self.assertGreater(len(self.factory._GUN_MARKER_LINKAGES), 1)
 
-    def test_server_reticle_adds_linkages_only_with_native_opt_in(self):
+    def test_server_reticle_adds_linkages_only_with_beta(self):
         self.account['useServerAim'] = True
         self.assertFalse(self.openPage())
         self.change(showClientAndServerReticleBeta=True)
@@ -177,34 +205,27 @@ class AimingReticlesTests(RuntimeTest):
         self.assertAccount(True)
         self.assertEqual(self.factory._GUN_MARKER_LINKAGES, {'native': 'linkage'})
 
-    def test_unsynced_account_waits_for_next_page_without_callbacks(self):
-        self.account['useServerAim'] = True
+    def test_unsynced_account_neither_blocks_the_page_nor_adds_callbacks(self):
         self.synced = False
         self.change(showClientAndServerReticleBeta=True)
-        self.assertFalse(self.openPage())
-        self.assertFalse(self.openPage())
-        self.assertEqual(self.cache.onSyncCompleted.handlers, [])
-        self.synced = True
-        self.cache.onSyncCompleted()
-        self.assertFalse(self.reticle.showClientAndServerReticle)
         self.assertTrue(self.openPage())
-        self.assertAccount(True)
+        self.assertEqual(self.cache.onSyncCompleted.handlers, [])
+        self.assertAccount(False)
 
-    def test_missing_cache_preserves_profile_and_retries_next_page(self):
-        cache, self.cache = self.cache, None
-        self.account['useServerAim'] = True
+    def test_missing_cache_preserves_profile(self):
+        self.cache = None
         self.change(showClientAndServerReticleBeta=True)
         profile = dict(self.data)
-        self.assertFalse(self.openPage())
-        self.cache = cache
         self.assertTrue(self.openPage())
-        self.assertEqual(self.data, profile)
-        self.assertAccount(True)
+        self.change(showClientAndServerReticleBeta=False)
+        self.assertFalse(self.openPage())
+        self.assertEqual(self.data, dict(profile, showClientAndServerReticleBeta=False))
+        self.assertAccount(False)
 
     def test_cleanup_before_sync_cannot_change_next_account(self):
         self.synced = False
         self.change(showClientAndServerReticleBeta=True)
-        self.assertFalse(self.openPage())
+        self.assertTrue(self.openPage())
         old = self.cache
         self.change(enabled=False)
         self.reticle.stop()
@@ -219,23 +240,25 @@ class AimingReticlesTests(RuntimeTest):
         self.assertEqual(len(self.listeners), 1)
         old.onSyncCompleted()
         self.assertEqual(old.onSyncCompleted.handlers, [])
-        self.assertFalse(self.openPage())
+        self.assertFalse(self.reticle.showClientAndServerReticle)
         self.assertAccount(False)
 
-    def test_native_choice_is_read_again_each_battle(self):
+    def test_native_choice_does_not_decide_the_server_reticle(self):
         self.change(showClientAndServerReticleBeta=True)
         for choice in (True, False, True):
             self.account['useServerAim'] = choice
-            self.assertEqual(self.openPage(), choice)
+            self.assertTrue(self.openPage())
             self.assertAccount(choice)
         self.assertEqual(self.cache.onSyncCompleted.handlers, [])
 
-    def test_unregistered_settings_service_declines_beta(self):
+    def test_unregistered_settings_service_leaves_server_aim_untouched(self):
         def unavailable(key):
             raise LookupError(key)
+        self.enableBeta()
+        self.startRotator()
         self.api['dependency'].instance = unavailable
-        self.change(showClientAndServerReticleBeta=True)
-        self.assertFalse(self.openPage())
+        self.change(showClientAndServerReticleBeta=False)
+        self.assertEqual(self.rotator.requests, [True])
         self.assertAccount(False)
 
     def test_player_changes_survive_beta_and_module_deactivation(self):
@@ -246,12 +269,114 @@ class AimingReticlesTests(RuntimeTest):
         self.change(showClientAndServerReticleBeta=False)
         self.assertAccount(False)
         self.change(showClientAndServerReticleBeta=True)
-        self.assertFalse(self.openPage())
+        self.assertTrue(self.openPage())
         self.account['useServerAim'] = True
         self.change(enabled=False)
         self.assertFalse(self.openPage())
         self.reticle.stop()
         self.assertAccount(True)
+
+    def startRotator(self):
+        return self.hooks.get('VehicleGunRotator', 'start')(Rotator.start, self.rotator)
+
+    def test_rotator_start_asks_for_server_aim_only_with_beta(self):
+        self.assertEqual(self.startRotator(), 'native')
+        self.assertEqual(self.rotator.requests, [])
+        self.enableBeta()
+        self.rotator = Rotator(lambda: self.account['useServerAim'])
+        self.assertEqual(self.startRotator(), 'native')
+        self.assertEqual(self.rotator.requests, [True])
+        self.assertAccount(False)
+
+    def test_page_opened_after_the_rotator_started_asks_for_server_aim(self):
+        self.startRotator()
+        self.enableBeta()
+        self.assertEqual(self.rotator.requests, [True])
+
+    def test_rotator_outside_the_arena_is_not_asked(self):
+        self.enableBeta()
+        self.hooks.get('VehicleGunRotator', 'start')(lambda rotator: None, self.rotator)
+        self.assertEqual(self.rotator.requests, [])
+        self.rotator = None
+        self.assertTrue(self.openPage())
+
+    def test_releasing_the_reticle_restores_the_players_choice(self):
+        for choice, expected in ((False, [True, False]), (True, [True])):
+            self.account['useServerAim'] = choice
+            self.rotator = Rotator(lambda: self.account['useServerAim'])
+            self.change(showClientAndServerReticleBeta=True)
+            self.assertTrue(self.openPage())
+            self.startRotator()
+            self.change(showClientAndServerReticleBeta=False)
+            self.assertEqual(self.rotator.requests, expected)
+            self.assertAccount(choice)
+
+    def test_unreadable_choice_is_never_guessed(self):
+        self.account['useServerAim'] = True
+        self.startRotator()
+        self.synced = False
+        self.assertFalse(self.openPage())
+        self.assertEqual(self.rotator.requests, [True])
+
+    def test_closing_the_page_leaves_the_rotator_to_the_game(self):
+        self.enableBeta()
+        self.startRotator()
+        page = module(_external=[])
+        self.initPage(lambda *args: None, page)
+        self.flashHooks.get('SharedPage', '_dispose')(lambda owner: None, page)
+        self.assertFalse(self.reticle.showClientAndServerReticle)
+        self.assertEqual(self.rotator.requests, [True])
+
+    def test_option_changed_in_battle_waits_until_the_reticle_is_released(self):
+        apply = self.hooks.get('VehicleGunRotator', 'applySettings')
+        self.enableBeta()
+        self.startRotator()
+        self.assertEqual(apply(Rotator.applySettings, self.rotator, {'useServerAim': False, 'other': 1}), ['other'])
+        self.assertEqual(self.rotator.requests, [True])
+        self.change(showClientAndServerReticleBeta=False)
+        self.assertEqual(apply(Rotator.applySettings, self.rotator, {'useServerAim': True}), ['useServerAim'])
+        self.assertEqual(self.rotator.requests, [True, False, True])
+
+    def test_arena_uses_server_aim_with_beta_but_never_in_replays(self):
+        use = self.hooks.get('gun_marker_ctrl', 'useServerGunMarker')
+        self.assertEqual([use(lambda: value) for value in (0, 1)], [0, 1])
+        self.enableBeta()
+        self.assertTrue(use(lambda: 0))
+        self.playing = True
+        self.assertFalse(use(lambda: False))
+        self.startRotator()
+        self.assertEqual(self.rotator.requests, [])
+
+    def test_replay_keeps_only_the_server_size_while_both_are_shown(self):
+        writer = self.hooks.get('_DefaultGunMarkerController', '_replayWriter')
+        types = self.constants.GUN_MARKER_TYPE
+        def record(serverAim):
+            sizes = []
+            for kind in (types.CLIENT, types.SERVER):
+                writer(lambda marker, replay: sizes.append, module(_gunMarkerType=kind),
+                       module(isServerAim=serverAim))(kind)
+            return sizes
+        self.assertEqual(record(True), [types.CLIENT, types.SERVER])
+        self.enableBeta()
+        self.assertEqual(record(True), [types.SERVER])
+        self.assertEqual(record(False), [types.CLIENT, types.SERVER])
+
+    def test_second_accuracy_circle_stays_on_the_client_reticle(self):
+        check = self.hooks.get('_ControlMarkersFactory', '_hasDualAccuracyMarkers')
+        types = self.constants.GUN_MARKER_TYPE
+        def vehicle(player, dual):
+            return module(isPlayerVehicle=lambda: player, hasDualAccuracy=lambda: dual)
+        client = module(_getMarkerType=lambda: types.CLIENT, _vehicleInfo=vehicle(True, True))
+        server = module(_getMarkerType=lambda: types.SERVER, _vehicleInfo=vehicle(True, True))
+        self.assertEqual(check(lambda factory: 'native', client), 'native')
+        self.enableBeta()
+        self.assertTrue(check(lambda factory: False, client))
+        self.assertEqual(check(lambda factory: 'native', server), 'native')
+        for player, dual in ((False, True), (True, False)):
+            client._vehicleInfo = vehicle(player, dual)
+            self.assertFalse(check(lambda factory: True, client))
+        self.playing = True
+        self.assertEqual(check(lambda factory: 'native', client), 'native')
 
     def test_replay_does_not_require_or_write_native_preference(self):
         self.playing = True
@@ -260,7 +385,6 @@ class AimingReticlesTests(RuntimeTest):
         self.assertAccount(False)
 
     def enableBeta(self):
-        self.account['useServerAim'] = True
         self.change(showClientAndServerReticleBeta=True)
         self.assertTrue(self.openPage())
 
@@ -298,7 +422,7 @@ class AimingReticlesTests(RuntimeTest):
         self.enableBeta()
         for server in (True, False, True):
             self.assertEqual(self.simulateArena(server), [True, server])
-        self.assertAccount(True)
+        self.assertAccount(False)
 
     def test_disabled_module_and_playback_leave_flags_native(self):
         self.assertEqual(self.simulateArena(True), [False, False])
@@ -389,8 +513,6 @@ class AimingReticlesTests(RuntimeTest):
 
     def test_variant_requires_beta_and_available_native_info(self):
         factory = self.variantFactory('AUXILIARY_ROCKET_LAUNCHER_GUN')
-        self.assertEqual(factory.create(False), ())
-        self.change(showClientAndServerReticleBeta=True)
         self.assertFalse(self.openPage())
         self.assertEqual(factory.create(False), ())
         self.enableBeta()
@@ -400,7 +522,7 @@ class AimingReticlesTests(RuntimeTest):
         self.assertEqual(len(factory.create(False)), 2)
         self.change(enabled=False)
         self.assertEqual(factory.create(False), ())
-        self.assertAccount(True)
+        self.assertAccount(False)
 
     def test_flash_rejection_clears_partial_views_and_allows_retry(self):
         self.enableBeta()
