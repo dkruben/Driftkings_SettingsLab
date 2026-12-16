@@ -37,6 +37,7 @@ VIEW_NAMES = {CROSSHAIR_VIEW_ID.ARCADE: 'arcade', CROSSHAIR_VIEW_ID.SNIPER: 'sni
 # Prototype: the diamond is drawn with engine textures, because the engine rejects the markers of our movie.
 TEXTURE_STYLE = 4
 TEXTURE_PATH = 'gui/serverreticle/diamond/%s.dds'
+# Pixels of a piece on the screen at 100 %. The files have twice as many, to stay sharp up to 200 %.
 TEXTURE_SIZE = 16
 # Measured in game, not taken from the client's code: the radius of the native circle for each pixel of native size.
 # The size comes from a diameter (VehicleGunRotator), and the engine's own conversion to a circle is compiled code.
@@ -44,7 +45,10 @@ TEXTURE_SIZE = 16
 TEXTURE_RADIUS = 0.86
 # From the edge of the circle to the middle of a piece, in pixels.
 TEXTURE_GAP = 7.5
-TEXTURE_PIECES = (('top', 0, 1), ('right', 1, 0), ('bottom', 0, -1), ('left', -1, 0), ('centre', 0, 0))
+# Name, direction from the aim, and the opacity option. As in the native reticle, 'mixing' is the circle and 'gunTag'
+# is the marker in its middle. This style has no circle line, so the four pieces around the circle stand for it.
+TEXTURE_PIECES = (('top', 0, 1, 'mixing'), ('right', 1, 0, 'mixing'), ('bottom', 0, -1, 'mixing'),
+                  ('left', -1, 0, 'mixing'), ('centre', 0, 0, 'gunTag'))
 
 
 def set_state(state):
@@ -248,6 +252,7 @@ class TextureGunMarker(GunMarkerComponent):
         super(TextureGunMarker, self).__init__(*args, **kwargs)
         self._window = self._mover = None
         self._pieces = []
+        self._pieceSize = TEXTURE_SIZE
         self._crosshair = None
         self._isShown = False
         self._isBroken = False
@@ -299,7 +304,7 @@ class TextureGunMarker(GunMarkerComponent):
             self._open()
         self._window.size = GUI.screenResolution()[:2]
         for item, _, _, _ in self._pieces:
-            item.size = (TEXTURE_SIZE * self._scale, TEXTURE_SIZE * self._scale)
+            item.size = (self._pieceSize * self._scale, self._pieceSize * self._scale)
         position = GUI.WorldToClipMP()
         position.target = self._dataProvider.positionMatrixProvider
         position.onlyFront = True
@@ -323,16 +328,25 @@ class TextureGunMarker(GunMarkerComponent):
         window.visible = False
         self._mover = self._prepare(window)
         self._pieces = []
-        for name, x, y in TEXTURE_PIECES:
+        settings = reticle.customServerReticleSettings
+        colour = _colour(settings['colour'])
+        # Only the pieces change size. Their middle stays at the same distance from the circle.
+        self._pieceSize = TEXTURE_SIZE * settings['size'] / 100.0
+        for name, x, y, opacity in TEXTURE_PIECES:
             item = GUI.Simple(TEXTURE_PATH % name)
             item.materialFX = GUI.Simple.eMaterialFX.BLEND
+            item.filterType = GUI.Simple.eFilterType.LINEAR
+            # The engine multiplies the texture by this value, from 0 to 255. White takes the colour, black stays black.
+            item.colour = (float(colour >> 16), float(colour >> 8 & 255), float(colour & 255),
+                           settings[opacity] * 255 / 100.0)
             self._pieces.append((item, self._prepare(item), x, y))
             window.addChild(item, name)
         window.position[2] = DEPTH_OF_GunMarker
         GUI.addRoot(window)
         self._window = window
         TextureGunMarker.openWindows += 1
-        LOG.info('Texture marker created: mode=%s open=%d', self._mode(), TextureGunMarker.openWindows)
+        LOG.info('Texture marker created: mode=%s open=%d colour=#%06X piece=%.1f circle=%s%% marker=%s%%', self._mode(),
+                 TextureGunMarker.openWindows, colour, self._pieceSize, settings['mixing'], settings['gunTag'])
 
     @staticmethod
     def _prepare(item):

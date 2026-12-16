@@ -103,7 +103,7 @@ class MarkerComponent(object):
 class Item(object):
     """An engine GUI component, as far as the texture marker uses one."""
     eSizeMode, ePositionMode = module(PIXEL='pixel size'), module(CLIP='clip position')
-    eMaterialFX = module(SOLID='solid', BLEND='blend')
+    eMaterialFX, eFilterType = module(SOLID='solid', BLEND='blend'), module(LINEAR='linear')
 
     def __init__(self, texture):
         self.texture, self.children, self.position, self.visible = texture, {}, [0, 0, 0], True
@@ -866,9 +866,10 @@ class AimingReticlesTests(RuntimeTest):
         self.assertIn('public class ServerReticle extends MovieClip', marker)
         self.assertIn('public var radiusMC:MovieClip', marker)
 
-    def textureMarkers(self):
+    def textureMarkers(self, **changes):
         """The diamond's arcade and sniper markers, from its own factory."""
         self.enableBeta()
+        self.change(**changes)
         NativeFactory.linkages = self.linkages
         self.addCleanup(delattr, NativeFactory, 'linkages')
         self.flash['GUN_MARKER_TYPE'] = module(CLIENT=1, SERVER=2)
@@ -912,7 +913,7 @@ class AimingReticlesTests(RuntimeTest):
                                              'left': (-distance, 0), 'centre': (0, 0)})
         self.assertEqual(window.children['top'].mover.eta, 0.1)
         self.assertEqual(self.log, [
-            'Texture marker created: mode=ARCADE open=1',
+            'Texture marker created: mode=ARCADE open=1 colour=#35E0F2 piece=19.2 circle=50% marker=50%',
             'Texture marker size: mode=ARCADE size=60.0 radius=51.6 screen=1920x1080 scale=1.0 correction=1.355'])
 
     def test_texture_marker_matches_the_native_circle_measured_in_game(self):
@@ -923,6 +924,32 @@ class AimingReticlesTests(RuntimeTest):
         for size, circle in ((87.5, 75.5), (89.4, 77.0)):
             self.serverSize(size)
             self.assertAlmostEqual(self.pieces()['top'][1] - self.flash['TEXTURE_GAP'], circle, delta=0.5)
+
+    def test_texture_marker_uses_the_options_of_the_panel(self):
+        arcade, sniper = self.textureMarkers(serverReticleColor='#CD00F4', serverReticleAimingCircleOpacity=40,
+                                             serverReticleGunMarkerOpacity=100)
+        arcade.setShown(True)
+        arcade.setActive(True)
+        items = self.screen.roots[0].children
+        for name in ('top', 'right', 'bottom', 'left'):
+            self.assertEqual(items[name].colour, (205.0, 0.0, 244.0, 102.0))
+        self.assertEqual(items['centre'].colour, (205.0, 0.0, 244.0, 255.0))
+        self.assertEqual(set(item.filterType for item in items.values()), {'linear'})
+
+    def test_texture_marker_size_option_changes_the_pieces_and_not_their_places(self):
+        self.textureMarkers()
+        for percent, pixels in ((50, 8.0), (120, 19.2), (200, 32.0)):
+            self.change(serverReticleSize=percent)
+            for scale in (1.0, 2.0):  # The interface scale applies to the pieces and to their distance, as before.
+                marker = list(self.flash['_createTextureComponents'](self.info, module(isSPG=lambda: False), False))[1]
+                marker.setScale(scale)
+                marker.setShown(True)
+                marker.setActive(True)
+                window, = self.screen.roots
+                self.assertEqual(set(item.size for item in window.children.values()), {(pixels * scale, pixels * scale)})
+                self.serverSize(87.5)
+                self.assertEqual(self.pieces()['top'], (0, 75.25 + 7.5 * scale))
+                marker.destroy()
 
     def test_texture_marker_is_visible_only_in_its_view_and_is_removed_with_it(self):
         arcade, sniper = self.textureMarkers()
@@ -950,9 +977,9 @@ class AimingReticlesTests(RuntimeTest):
             marker.destroy()
         self.assertEqual(self.screen.roots, [])
         self.assertEqual(len(self.crosshair.onGunMarkerStateChanged.handlers), 0)
-        self.assertEqual([line.split(':')[0] + line[-7:] for line in self.log if 'size' not in line], [
-            'Texture marker created open=1', 'Texture marker created open=2',
-            'Texture marker removed open=1', 'Texture marker removed open=0'])
+        self.assertEqual([re.sub('(:).*( open=.).*', r'\1\2', line) for line in self.log if 'size' not in line], [
+            'Texture marker created: open=1', 'Texture marker created: open=2',
+            'Texture marker removed: open=1', 'Texture marker removed: open=0'])
 
     def test_texture_marker_error_stays_out_of_the_native_aim_code(self):
         arcade, sniper = self.textureMarkers()
@@ -995,13 +1022,16 @@ class AimingReticlesTests(RuntimeTest):
             self.assertEqual(shown, dict.fromkeys(names, expected))
 
     def test_texture_files_have_the_size_that_the_marker_expects(self):
-        size = self.flash['TEXTURE_SIZE']
+        size = 2 * self.flash['TEXTURE_SIZE']
         for name in [piece[0] for piece in self.flash['TEXTURE_PIECES']]:
             path = os.path.join(ROOT, 'mod', 'res', *(self.flash['TEXTURE_PATH'] % name).split('/'))
             with open(path, 'rb') as stream:
                 data = stream.read()
             self.assertEqual((data[:4], struct.unpack_from('<2I', data, 12)), (b'DDS ', (size, size)), name)
             self.assertEqual(len(data), 128 + size * size * 4, name)
+            # White and grey only: the engine adds the colour.
+            self.assertEqual(data[128::4], data[129::4], name)
+            self.assertEqual(data[128::4], data[130::4], name)
 
     def test_unreadable_colour_uses_the_default(self):
         colour = self.flash['_colour']
