@@ -1,18 +1,18 @@
 <driftkings_reticle.font>
     <creation>
         <sourceFont>Arial</sourceFont>
-        <sourceFontSize>-32</sourceFontSize>
+        <sourceFontSize>-48</sourceFontSize>
         <startChar>65</startChar>
-        <endChar>66</endChar>
+        <endChar>89</endChar>
         <effectsMargin>0.0</effectsMargin>
         <textureMargin>0.0</textureMargin>
     </creation>
     <generated>
         <map>system/fonts/driftkings_reticle.dds</map>
-        <mapDimensions>128.0 64.0</mapDimensions>
-        <maxWidth>32</maxWidth>
-        <height>32</height>
-        <uvs>0010000f0050000f</uvs>
-        <widths>00200020</widths>
+        <mapDimensions>512.0 256.0</mapDimensions>
+        <maxWidth>48</maxWidth>
+        <height>48</height>
+        <uvs>00080007004800070088000700c8000701080007014800070188000701c8000700080047004800470088004700c8004701080047014800470188004701c8004700080087004800870088008700c8008701080087014800870188008701c80087000800c7</uvs>
+        <widths>0030003000300030003000300030003000300030003000300030003000300030003000300030003000300030003000300030</widths>
     </generated>
 </driftkings_reticle.font>

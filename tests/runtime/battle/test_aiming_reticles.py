@@ -2,6 +2,7 @@
 """Aiming reticles: client globals are changed while enabled and always restored."""
 import collections
 import json
+import math
 import os
 import re
 import struct
@@ -714,7 +715,7 @@ class AimingReticlesTests(RuntimeTest):
         self.assertEqual(changes[-1], ('arcade', 'sniper'))
         self.assertEqual(changes.count('clear'), 1)
 
-    def markerContainer(self, style=1, members=(), error=None):
+    def markerContainer(self, style=0, members=(), error=None):
         """A server container whose movie holds the given members. The engine rejects the first marker on error."""
         self.enableBeta()
         container = self.flash['getServerCrosshairs'](dict(style=style), False)[0]
@@ -756,9 +757,9 @@ class AimingReticlesTests(RuntimeTest):
         container._installMarkers(NewMarkers())
         self.assertEqual(log, [
             'attach', 'exception',
-            'Marker check: movie=movie.swf style=1 mode=arcade path=' + path + ' marker=found radiusMC=missing '
+            'Marker check: movie=movie.swf style=0 mode=arcade path=' + path + ' marker=found radiusMC=missing '
             'WGCrosshairFlash=rejected',
-            'Marker check: movie=movie.swf style=1 mode=sniper path=_level0.root.main.sniper-SERVER marker=missing '
+            'Marker check: movie=movie.swf style=0 mode=sniper path=_level0.root.main.sniper-SERVER marker=missing '
             'radiusMC=missing WGCrosshairFlash=no result',
             'destroy arcade-SERVER', 'destroy sniper-SERVER', 'clear', 'attach'])
 
@@ -824,16 +825,14 @@ class AimingReticlesTests(RuntimeTest):
 
     def test_native_style_is_the_default_and_the_fallback(self):
         self.assertEqual(DEFAULTS['serverReticleStyle'], 0)
-        native, artwork = self.flash['CustomCrosshairContainer'], self.flash['ArtworkCrosshairContainer']
-        textures = self.flash['TextureCrosshairContainer']
+        native, textures = self.flash['CustomCrosshairContainer'], self.flash['TextureCrosshairContainer']
         for style in (0, -1, 7):
             containers = self.crosshairs(spg=True, serverReticleStyle=style)
             self.assertEqual([type(item) for item in containers], [native], style)
             self.assertTrue(containers[0].enableSpgStrategicReticle)
             self.assertEqual(containers[0].settings, 'native')
         for style in range(1, 7):
-            self.assertEqual([type(item) for item in self.crosshairs(serverReticleStyle=style)],
-                             [textures if style == 4 else artwork], style)
+            self.assertEqual([type(item) for item in self.crosshairs(serverReticleStyle=style)], [textures], style)
 
     def test_artwork_keeps_the_native_marker_in_the_strategic_view(self):
         artwork, strategic = self.crosshairs(spg=True, serverReticleStyle=2)
@@ -851,7 +850,8 @@ class AimingReticlesTests(RuntimeTest):
 
         def views(container, spg):
             vehicle = module(isSPG=lambda: spg)
-            return [item.view for item in container.createMarkers(self.info, vehicle, container.enableSpgStrategicReticle)]
+            return [getattr(item, '_viewID', None) or item.view
+                    for item in container.createMarkers(self.info, vehicle, container.enableSpgStrategicReticle)]
         self.assertEqual((views(artwork, True), views(strategic, True)), (['ARCADE'], ['STRATEGIC']))
         self.assertEqual((views(artwork, False), views(strategic, False)), (['ARCADE', 'SNIPER'], []))
         self.info.serverSPGMarkerDataProvider = None
@@ -882,19 +882,23 @@ class AimingReticlesTests(RuntimeTest):
         self.assertIn('public var radiusMC:MovieClip', marker)
 
     def textureMarkers(self, **changes):
-        """The diamond's arcade and sniper markers, from its own factory."""
+        """The arcade and sniper markers of the diamond, or of the given style, from their own factory."""
         self.enableBeta()
-        self.change(**changes)
+        self.change(**dict({'serverReticleStyle': 4}, **changes))
         NativeFactory.linkages = self.linkages
         self.addCleanup(delattr, NativeFactory, 'linkages')
         self.flash['GUN_MARKER_TYPE'] = module(CLIENT=1, SERVER=2)
-        marker = self.flash['TextureGunMarker']
         self.crosshair = module(onGunMarkerStateChanged=Event())
+        marker = self.flash['TextureGunMarker']
         marker.sessionProvider = module(shared=module(crosshair=self.crosshair))
         marker.serverState = (module(size=0.0), ())
         self.log = []
         self.flash['LOG'] = module(info=lambda text, *args: self.log.append(text % args), exception=self.log.append)
         self.info.serverMarkerDataProvider = module(positionMatrixProvider='server position')
+        return self.newMarkers()
+
+    def newMarkers(self):
+        marker = self.flash['TextureGunMarker']
         created = self.flash['_createTextureComponents'](self.info, module(isSPG=lambda: False), False)
         self.assertEqual([type(item) for item in created], [marker, marker])
         # With a view already present, the native container adds nothing to the movie.
@@ -928,7 +932,8 @@ class AimingReticlesTests(RuntimeTest):
                                              'left': (-distance, 0), 'centre': (0, 0)})
         self.assertEqual(window.children['top'].mover.eta, 0.1)
         self.assertEqual(self.log, [
-            'Texture marker created: mode=ARCADE open=1 colour=#35E0F2 piece=19.2 circle=50% marker=50%',
+            'Texture marker created: mode=ARCADE open=1 style=4 colour=#35E0F2 size=120% '
+            'circle=50% marker=50%',
             'Texture marker size: mode=ARCADE size=60.0 radius=51.6 screen=1920x1080 scale=1.0 correction=1.355'])
 
     def test_texture_marker_matches_the_native_circle_measured_in_game(self):
@@ -938,7 +943,7 @@ class AimingReticlesTests(RuntimeTest):
         # Aim closed, sniper x16, 2560x1440: T-34 on EU #1011 and Tiger I on NA #1012.
         for size, circle in ((87.5, 75.5), (89.4, 77.0)):
             self.serverSize(size)
-            self.assertAlmostEqual(self.pieces()['top'][1] - self.flash['TEXTURE_GAP'], circle, delta=0.5)
+            self.assertAlmostEqual(self.pieces()['top'][1] - 7.5, circle, delta=0.5)
 
     def test_texture_marker_uses_the_options_of_the_panel(self):
         arcade, sniper = self.textureMarkers(serverReticleColor='#CD00F4', serverReticleAimingCircleOpacity=40,
@@ -950,28 +955,31 @@ class AimingReticlesTests(RuntimeTest):
             self.assertEqual(items[name].colour, (205.0, 0.0, 244.0, self.flash['_textOpacity'](40)))
         self.assertEqual(items['centre'].colour, (205.0, 0.0, 244.0, 255.0))
         self.assertEqual(dict((name, item.text) for name, item in items.items()),
-                         {'top': 'A', 'right': 'A', 'bottom': 'A', 'left': 'A', 'centre': 'B'})
+                         {'top': 'P', 'right': 'P', 'bottom': 'P', 'left': 'P', 'centre': 'Q'})
         self.assertEqual(set((item.font, item.explicitSize, item.materialFX, item.filterType) for item in items.values()),
                          {('driftkings_reticle.font', True, 'blend', 'linear')})
 
     def assertOnlyPieces(self, names, **changes):
-        """Use the V key and change the view again and again: the missing pieces never come back."""
-        arcade, sniper = self.textureMarkers(**changes)
+        """Use the V key and change the view again and again, in every style: the missing pieces never come back."""
+        self.textureMarkers(**changes)
         visible = lambda: [sorted(item.children) for item in self.screen.roots if item.visible]
-        type(arcade).serverState = (module(size=60.0), ())
-        arcade.setActive(True)
-        for active, other in ((arcade, sniper), (sniper, arcade), (arcade, sniper)):
-            other.setActive(False)
-            active.setActive(True)
-            for shown, expected in ((True, [names]), (False, []), (True, [names])):
-                for marker in (arcade, sniper):
-                    marker.setShown(shown)
-                self.serverSize(80.0)
-                self.assertEqual(visible(), expected)
-        for marker in (arcade, sniper):
-            marker.destroy()
-        self.assertEqual(self.screen.roots, [])
-        self.assertTrue(self.log[-1].endswith('open=0'))
+        for style in self.flash['TEXTURE_STYLES']:
+            self.change(serverReticleStyle=style)
+            arcade, sniper = self.newMarkers()
+            type(arcade).serverState = (module(size=60.0), ())
+            arcade.setActive(True)
+            for active, other in ((arcade, sniper), (sniper, arcade), (arcade, sniper)):
+                other.setActive(False)
+                active.setActive(True)
+                for shown, expected in ((True, [names]), (False, []), (True, [names])):
+                    for marker in (arcade, sniper):
+                        marker.setShown(shown)
+                    self.serverSize(80.0)
+                    self.assertEqual(visible(), expected, style)
+            for marker in (arcade, sniper):
+                marker.destroy()
+            self.assertEqual(self.screen.roots, [])
+            self.assertTrue(self.log[-1].endswith('open=0'))
 
     def test_two_layers_of_text_give_the_opacity_of_the_option(self):
         sent = [self.flash['_textOpacity'](percent) for percent in range(101)]
@@ -1036,10 +1044,10 @@ class AimingReticlesTests(RuntimeTest):
 
     def test_texture_marker_size_option_changes_the_pieces_and_not_their_places(self):
         self.textureMarkers()
-        for percent, pixels in ((50, 8.0), (120, 19.2), (200, 32.0)):
+        for percent, pixels in ((50, 12.0), (120, 28.8), (200, 48.0)):
             self.change(serverReticleSize=percent)
             for scale in (1.0, 2.0):  # The interface scale applies to the pieces and to their distance, as before.
-                marker = list(self.flash['_createTextureComponents'](self.info, module(isSPG=lambda: False), False))[1]
+                marker = list(self.newMarkers())[1]
                 marker.setScale(scale)
                 marker.setShown(True)
                 marker.setActive(True)
@@ -1048,6 +1056,34 @@ class AimingReticlesTests(RuntimeTest):
                 self.serverSize(87.5)
                 self.assertEqual(self.pieces()['top'], (0, 75.25 + 7.5 * scale))
                 marker.destroy()
+
+    def test_every_style_follows_the_same_circle_with_its_own_pieces(self):
+        self.textureMarkers(serverReticleColor='#CD00F4', serverReticleAimingCircleOpacity=25,
+                            serverReticleGunMarkerOpacity=75)
+        styles = self.flash['TEXTURE_STYLES']
+        self.assertEqual(sorted(styles), [1, 2, 3, 4, 5, 6])
+        for style, (symbols, angle, gap) in styles.items():
+            self.change(serverReticleStyle=style)
+            marker = list(self.newMarkers())[1]
+            marker.setShown(True)
+            marker.setActive(True)
+            window, = self.screen.roots
+            names = ('top', 'right', 'bottom', 'left', 'centre')
+            self.assertEqual(''.join(window.children[name].text for name in names), symbols)
+            for name, item in window.children.items():
+                self.assertEqual(item.font, 'driftkings_reticle.font')
+                self.assertEqual(item.colour, (205.0, 0.0, 244.0,
+                                               self.flash['_textOpacity'](75 if name == 'centre' else 25)))
+            for size in (87.5, 200.0):
+                self.serverSize(size)
+                distance = 0.86 * size + gap
+                for index, name in enumerate(names[:4]):
+                    turn = math.radians(angle + 90 * index)
+                    for place, expected in zip(self.pieces()[name], (math.sin(turn), math.cos(turn))):
+                        self.assertAlmostEqual(place, distance * expected, places=2, msg=(style, name))
+                self.assertEqual(self.pieces()['centre'], (0, 0))
+            self.assertIn(' style=%d colour=#CD00F4 size=120%% circle=25%% marker=75%%' % style, self.log[-2])
+            marker.destroy()
 
     def test_texture_marker_is_visible_only_in_its_view_and_is_removed_with_it(self):
         arcade, sniper = self.textureMarkers()
@@ -1075,7 +1111,7 @@ class AimingReticlesTests(RuntimeTest):
             marker.destroy()
         self.assertEqual(self.screen.roots, [])
         self.assertEqual(len(self.crosshair.onGunMarkerStateChanged.handlers), 0)
-        self.assertEqual([re.sub('(:).*( open=.).*', r'\1\2', line) for line in self.log if 'size' not in line], [
+        self.assertEqual([re.sub('(:).*( open=.).*', r'\1\2', line) for line in self.log if 'marker size' not in line], [
             'Texture marker created: open=1', 'Texture marker created: open=2',
             'Texture marker removed: open=1', 'Texture marker removed: open=0'])
 
@@ -1119,17 +1155,17 @@ class AimingReticlesTests(RuntimeTest):
             change(value)
             self.assertEqual(shown, dict.fromkeys(names, expected))
 
-    def test_font_file_places_each_symbol_in_the_middle_of_its_character(self):
+    def symbols(self):
+        """Read the font as the engine does: the opacity of each pixel of each character, in rows."""
         folder = os.path.join(ROOT, 'mod', 'res')
         font = ElementTree.parse(os.path.join(folder, 'system', 'fonts', self.flash['TEXTURE_FONT'])).getroot()
         size = 2 * self.flash['TEXTURE_SIZE']
         first, last = [int(font.findtext('creation/' + name)) for name in ('startChar', 'endChar')]
-        symbols = sorted(set(piece[1] for piece in self.flash['TEXTURE_PIECES']))
-        self.assertEqual([chr(code) for code in range(first, last + 1)], symbols)
+        names = [chr(code) for code in range(first, last + 1)]
         # A margin would make the character larger than its symbol. Without this line the engine uses 1.
         self.assertEqual(float(font.findtext('creation/effectsMargin')), 0)
         self.assertEqual(int(font.findtext('generated/height')), size)
-        self.assertEqual(font.findtext('generated/widths'), '%04x' % size * len(symbols))
+        self.assertEqual(font.findtext('generated/widths'), '%04x' % size * len(names))
         with open(os.path.join(folder, *font.findtext('generated/map').split('/')), 'rb') as stream:
             data = bytearray(stream.read())
         height, width = struct.unpack_from('<2I', bytes(data), 12)
@@ -1140,21 +1176,66 @@ class AimingReticlesTests(RuntimeTest):
         self.assertEqual(data[128::4], data[129::4])
         self.assertEqual(data[128::4], data[130::4])
         places = font.findtext('generated/uvs')
-        self.assertEqual(len(places), 8 * len(symbols))
-        drawn = 0
-        for index, symbol in enumerate(symbols):
+        self.assertEqual(len(places), 8 * len(names))
+        result = {}
+        for index, name in enumerate(names):
             left = int(places[8 * index:8 * index + 4], 16)
             top = int(places[8 * index + 4:8 * index + 8], 16) + 1  # The engine adds this row.
-            opacity = [[data[131 + 4 * (y * width + x)] for x in range(left, left + size)]
-                       for y in range(top, top + size)]
-            total = sum(map(sum, opacity))
-            self.assertTrue(total, symbol)
-            drawn += total
-            for lines in (opacity, zip(*opacity)):
-                middle = sum((place + 0.5) * sum(line) for place, line in enumerate(lines)) / total
-                self.assertAlmostEqual(middle, size / 2.0, delta=0.01)
+            result[name] = [[data[131 + 4 * (y * width + x)] for x in range(left, left + size)]
+                            for y in range(top, top + size)]
         # Nothing else in the map can reach the edge of a character.
-        self.assertEqual(drawn, sum(data[131::4]))
+        self.assertEqual(sum(sum(map(sum, rows)) for rows in result.values()), sum(data[131::4]))
+        return result
+
+    def test_font_has_exactly_the_characters_of_the_styles(self):
+        used = set(''.join(symbols for symbols, angle, gap in self.flash['TEXTURE_STYLES'].values()))
+        symbols = self.symbols()
+        self.assertEqual(set(symbols), used)
+        for name, rows in symbols.items():
+            edge = rows[0] + rows[-1] + [row[0] for row in rows] + [row[-1] for row in rows]
+            self.assertEqual(set(edge), {0}, name)
+
+    def test_each_style_keeps_the_geometry_of_its_artwork(self):
+        path = os.path.join(ROOT, 'flash_source', 'reticle', 'src', 'driftkings', 'reticle', 'ReticleStyles.as')
+        with open(path, 'rb') as stream:
+            source = stream.read().decode('utf-8')
+        artwork = json.loads(re.search(r'STYLES:Array = (\[.*?\n    \]);', source, re.S).group(1))
+        outline = float(re.search(r'OUTLINE:Number = ([\d.]+)', source).group(1))
+        styles, symbols = self.flash['TEXTURE_STYLES'], self.symbols()
+        size = 2 * self.flash['TEXTURE_SIZE']
+        self.assertEqual(len(artwork), len(styles))
+
+        def points(path):
+            """The ends of the lines, and four points of a circle. Lines bend between them in no style but the arc."""
+            result, index = [], 0
+            while index < len(path):
+                command, count = path[index], {'M': 2, 'L': 2, 'Q': 4, 'O': 1}[path[index]]
+                values = path[index + 1:index + 1 + count]
+                result.extend([(values[0], 0), (-values[0], 0), (0, values[0]), (0, -values[0])] if command == 'O'
+                              else [tuple(values[-2:])])
+                index += count + 1
+            return result
+        for style, (first, piece, stroke, _, centre, centreStroke, _) in enumerate(artwork, 1):
+            names, angle, gap = styles[style]
+            heights = [y for _, y in points(piece)]
+            self.assertEqual((angle, gap), (first, -(min(heights) + max(heights)) / 2.0), style)
+            for index, name in enumerate(names):
+                middle, path, width = (0, centre, centreStroke) if index == 4 else (-gap, piece, stroke)
+                # The diamond uses one symbol in the four places.
+                turn = 0 if index == 4 or style == 4 else math.radians(angle + 90 * index)
+                turned = [(x * math.cos(turn) - (y - middle) * math.sin(turn),
+                           x * math.sin(turn) + (y - middle) * math.cos(turn)) for x, y in points(path)]
+                rows = symbols[name]
+                # Two pixels of the font for each unit, from the middle of the character.
+                for x, y in turned:
+                    self.assertGreater(rows[int(size / 2 + 2 * y)][int(size / 2 + 2 * x)], 127, (style, name, x, y))
+                for axis, lines in enumerate((list(zip(*rows)), rows)):
+                    drawn = [place for place, line in enumerate(lines) if any(line)]
+                    values = [point[axis] for point in turned]
+                    reach = (width + outline) / 2.0
+                    self.assertAlmostEqual(drawn[0], size / 2 + 2 * (min(values) - reach), delta=1.01, msg=(style, name))
+                    self.assertAlmostEqual(drawn[-1] + 1, size / 2 + 2 * (max(values) + reach), delta=1.01,
+                                           msg=(style, name))
 
     def test_unreadable_colour_uses_the_default(self):
         colour = self.flash['_colour']

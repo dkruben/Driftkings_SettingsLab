@@ -29,31 +29,36 @@ from driftkings.logger import get_logger
 
 LOG = get_logger('Driftkings.Flash.Reticles')
 
-# Style 0 is the native reticle. The others are the movie's own styles, counted from 1.
-NATIVE_STYLE = 0
-ARTWORK_STYLES = 6
 ARTWORK_COLOUR = 0x35E0F2
 VIEW_NAMES = {CROSSHAIR_VIEW_ID.ARCADE: 'arcade', CROSSHAIR_VIEW_ID.SNIPER: 'sniper',
               CROSSHAIR_VIEW_ID.STRATEGIC: 'strategic'}
 
-# Prototype: the diamond is drawn by the engine, because the engine rejects the markers of our movie.
-TEXTURE_STYLE = 4
+# The Driftkings styles are drawn by the engine, because the engine rejects the markers of our movie.
 # The engine applies colour and opacity to text and not to plain textures, so the pieces are characters of our own font.
 # In the font file, the engine starts each character one row below the 'uvs' value, and adds a margin of one pixel
 # unless 'effectsMargin' is 0.
 TEXTURE_FONT = 'driftkings_reticle.font'
-# Pixels of a piece on the screen at 100 %. The font has twice as many, to stay sharp up to 200 %.
-TEXTURE_SIZE = 16
+# Pixels of a character on the screen at 100 %, with the empty space around its piece. One pixel is one unit of the
+# artwork in ReticleStyles.as. The font has twice as many, to stay sharp up to 200 %.
+TEXTURE_SIZE = 24
 # Measured in game, not taken from the client's code: the radius of the native circle for each pixel of native size.
 # The size comes from a diameter (VehicleGunRotator), and the engine's own conversion to a circle is compiled code.
 # EU #1011, T-34, sniper x16, stopped, aim closed, 2560x1440: size 87.5 px, native server circle 75.5 px (0.863).
 TEXTURE_RADIUS = 0.86
-# From the edge of the circle to the middle of a piece, in pixels.
-TEXTURE_GAP = 7.5
-# Name, character, direction from the aim, and the opacity option. As in the native reticle, 'mixing' is the circle and
-# 'gunTag' is the marker in its middle. This style has no circle line, so the four pieces around it stand for the circle.
-TEXTURE_PIECES = (('top', 'A', 0, 1, 'mixing'), ('right', 'A', 1, 0, 'mixing'), ('bottom', 'A', 0, -1, 'mixing'),
-                  ('left', 'A', -1, 0, 'mixing'), ('centre', 'B', 0, 0, 'gunTag'))
+# Name, direction from the aim, and the opacity option. As in the native reticle, 'mixing' is the circle and 'gunTag' is
+# the marker in its middle. These styles have no circle line, so the four pieces around it stand for the circle.
+TEXTURE_PIECES = (('top', 0, 1, 'mixing'), ('right', 1, 0, 'mixing'), ('bottom', 0, -1, 'mixing'),
+                  ('left', -1, 0, 'mixing'), ('centre', 0, 0, 'gunTag'))
+# For each style: one character for each piece, in the same order, the degrees that turn all the pieces clockwise around
+# the aim, and the pixels from the edge of the circle to the middle of a piece. Any other style is the native reticle.
+TEXTURE_STYLES = {
+    1: ('ABCDE', 0, 6.0),  # Chevron
+    2: ('FGHIJ', 0, 6.0),  # Arc
+    3: ('KLMNO', 0, 7.5),  # Needle
+    4: ('PPPPQ', 0, 7.5),  # Diamond
+    5: ('RSTUV', 45, 4.5),  # Corners
+    6: ('WXWXY', 0, 4.0),  # Dash
+}
 
 
 def set_state(state):
@@ -268,6 +273,7 @@ class TextureGunMarker(GunMarkerComponent):
         self._window = self._mover = None
         self._pieces = []
         self._pieceSize = TEXTURE_SIZE
+        self._gap = 0.0
         self._crosshair = None
         self._isShown = False
         self._isBroken = False
@@ -347,7 +353,9 @@ class TextureGunMarker(GunMarkerComponent):
         colour = _colour(settings['colour'])
         # Only the pieces change size. Their middle stays at the same distance from the circle.
         self._pieceSize = TEXTURE_SIZE * settings['size'] / 100.0
-        for name, symbol, x, y, option in TEXTURE_PIECES:
+        symbols, angle, self._gap = TEXTURE_STYLES[settings['style']]
+        sine, cosine = math.sin(math.radians(angle)), math.cos(math.radians(angle))
+        for symbol, (name, x, y, option) in zip(symbols, TEXTURE_PIECES):
             opacity = _textOpacity(settings[option])
             # A piece without opacity is not created, so no later change of view can show it.
             if not opacity:
@@ -364,14 +372,15 @@ class TextureGunMarker(GunMarkerComponent):
             # From 0 to 255. White takes the colour, and the black outline stays black.
             item.colour = (float(colour >> 16), float(colour >> 8 & 255), float(colour & 255),
                            opacity)
-            self._pieces.append((item, self._prepare(item), x, y))
+            self._pieces.append((item, self._prepare(item), x * cosine + y * sine, y * cosine - x * sine))
             window.addChild(item, name)
         window.position[2] = DEPTH_OF_GunMarker
         GUI.addRoot(window)
         self._window = window
         TextureGunMarker.openWindows += 1
-        LOG.info('Texture marker created: mode=%s open=%d colour=#%06X piece=%.1f circle=%s%% marker=%s%%', self._mode(),
-                 TextureGunMarker.openWindows, colour, self._pieceSize, settings['mixing'], settings['gunTag'])
+        LOG.info('Texture marker created: mode=%s open=%d style=%d colour=#%06X size=%s%% circle=%s%% marker=%s%%',
+                 self._mode(), TextureGunMarker.openWindows, settings['style'], colour, settings['size'],
+                 settings['mixing'], settings['gunTag'])
 
     @staticmethod
     def _prepare(item):
@@ -415,7 +424,7 @@ class TextureGunMarker(GunMarkerComponent):
         # The native provider applies the same limits to its own circle.
         size = min(max(size, aih_constants.GUN_MARKER_MIN_SIZE * self._scale), min(width, height))
         radius = TEXTURE_RADIUS * size
-        distance = 2.0 * (radius + TEXTURE_GAP * self._scale)
+        distance = 2.0 * (radius + self._gap * self._scale)
         for _, mover, x, y in self._pieces:
             # The screen goes from -1 to 1 in both directions.
             place = Math.Matrix()
@@ -547,12 +556,9 @@ def GetCustomServerCrosshair(customSettings, enableSpgStrategicReticle):
 
 def getServerCrosshairs(customSettings, enableSpgStrategicReticle):
     """The containers that show the server reticle in the player's chosen style."""
-    if not NATIVE_STYLE < customSettings['style'] <= ARTWORK_STYLES:
+    if customSettings['style'] not in TEXTURE_STYLES:
         return [GetCustomServerCrosshair(customSettings, enableSpgStrategicReticle)]
-    if customSettings['style'] == TEXTURE_STYLE:
-        containers = [TextureCrosshairContainer(_createTextureComponents, _overrideTextureComponents, customSettings, False)]
-    else:
-        containers = [ArtworkCrosshairContainer(_createComponents, _overrideComponents, customSettings, False)]
+    containers = [TextureCrosshairContainer(_createTextureComponents, _overrideTextureComponents, customSettings, False)]
     if enableSpgStrategicReticle:
         containers.append(CustomCrosshairContainer(_createStrategicComponents, _overrideStrategicComponents,
                                                    customSettings, True))
