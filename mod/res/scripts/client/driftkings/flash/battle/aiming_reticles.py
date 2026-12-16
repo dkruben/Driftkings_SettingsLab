@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """Native Flash crosshair containers, AS3 linkages and marker factories."""
+import math
+
 import aih_constants
 from AvatarInputHandler import aih_global_binding
 from constants import SERVER_TICK_LENGTH
@@ -204,6 +206,16 @@ def _colour(value):
         return ARTWORK_COLOUR
 
 
+def _textOpacity(percent):
+    """Give the value, from 0 to 255, that makes engine text cover this percentage of the ground.
+
+    The engine has shown 50 % as about 75 %. Screenshots (EU #1011) match text that is drawn twice. This is a model:
+    the cause in the engine is not known. Two layers of the returned value give the percentage. 0 and 100 do not change.
+    """
+    # The panel stays from 0 to 100, but a settings file edited by hand can hold any number.
+    return 255.0 * (1.0 - math.sqrt(1.0 - min(max(percent, 0), 100) / 100.0))
+
+
 class ArtworkCrosshairContainer(CustomCrosshairContainer):
     """Server markers with Driftkings artwork. The movie draws markers and no other crosshair part."""
     EXTERNAL_FLASH_SETTINGS = ExternalFlashSettings('driftkingsServerReticle', 'driftkingsreticle.swf', 'root.main', None)
@@ -335,9 +347,10 @@ class TextureGunMarker(GunMarkerComponent):
         colour = _colour(settings['colour'])
         # Only the pieces change size. Their middle stays at the same distance from the circle.
         self._pieceSize = TEXTURE_SIZE * settings['size'] / 100.0
-        for name, symbol, x, y, opacity in TEXTURE_PIECES:
+        for name, symbol, x, y, option in TEXTURE_PIECES:
+            opacity = _textOpacity(settings[option])
             # A piece without opacity is not created, so no later change of view can show it.
-            if not settings[opacity]:
+            if not opacity:
                 continue
             item = GUI.Text(symbol)
             default = item.font
@@ -350,7 +363,7 @@ class TextureGunMarker(GunMarkerComponent):
             item.filterType = GUI.Simple.eFilterType.LINEAR
             # From 0 to 255. White takes the colour, and the black outline stays black.
             item.colour = (float(colour >> 16), float(colour >> 8 & 255), float(colour & 255),
-                           settings[opacity] * 255 / 100.0)
+                           opacity)
             self._pieces.append((item, self._prepare(item), x, y))
             window.addChild(item, name)
         window.position[2] = DEPTH_OF_GunMarker

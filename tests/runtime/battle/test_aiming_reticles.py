@@ -947,7 +947,7 @@ class AimingReticlesTests(RuntimeTest):
         arcade.setActive(True)
         items = self.screen.roots[0].children
         for name in ('top', 'right', 'bottom', 'left'):
-            self.assertEqual(items[name].colour, (205.0, 0.0, 244.0, 102.0))
+            self.assertEqual(items[name].colour, (205.0, 0.0, 244.0, self.flash['_textOpacity'](40)))
         self.assertEqual(items['centre'].colour, (205.0, 0.0, 244.0, 255.0))
         self.assertEqual(dict((name, item.text) for name, item in items.items()),
                          {'top': 'A', 'right': 'A', 'bottom': 'A', 'left': 'A', 'centre': 'B'})
@@ -972,6 +972,42 @@ class AimingReticlesTests(RuntimeTest):
             marker.destroy()
         self.assertEqual(self.screen.roots, [])
         self.assertTrue(self.log[-1].endswith('open=0'))
+
+    def test_two_layers_of_text_give_the_opacity_of_the_option(self):
+        sent = [self.flash['_textOpacity'](percent) for percent in range(101)]
+        for percent, value in enumerate(sent):
+            self.assertAlmostEqual(1 - (1 - value / 255) ** 2, percent / 100.0)
+        self.assertEqual((sent[0], sent[100]), (0.0, 255.0))
+        self.assertAlmostEqual(sent[50] / 255, 0.293, places=3)
+        # The engine keeps only whole numbers, and 1 % must stay visible.
+        self.assertEqual([int(value) for value in sent[:2]], [0, 1])
+
+    def test_opacity_outside_the_panel_range_counts_as_the_nearest_limit(self):
+        for percent, value in ((-1, 0.0), (-250, 0.0), (-0.5, 0.0), (100.5, 255.0), (101, 255.0), (1000, 255.0)):
+            self.assertEqual(self.flash['_textOpacity'](percent), value)
+
+    def test_circle_below_zero_and_gun_marker_above_one_hundred(self):
+        self.assertSent(['centre'], serverReticleAimingCircleOpacity=-20, serverReticleGunMarkerOpacity=120)
+
+    def test_circle_above_one_hundred_and_gun_marker_below_zero(self):
+        self.assertSent(['bottom', 'left', 'right', 'top'], serverReticleAimingCircleOpacity=120,
+                        serverReticleGunMarkerOpacity=-20)
+
+    def assertSent(self, names, **changes):
+        """Only these pieces exist, and they are opaque."""
+        arcade, sniper = self.textureMarkers(**changes)
+        arcade.setShown(True)
+        arcade.setActive(True)
+        pieces = self.screen.roots[0].children
+        self.assertEqual(dict((name, item.colour[3]) for name, item in pieces.items()), dict.fromkeys(names, 255.0))
+
+    def test_both_opacity_options_use_the_same_conversion(self):
+        arcade, sniper = self.textureMarkers(serverReticleAimingCircleOpacity=50, serverReticleGunMarkerOpacity=25)
+        arcade.setShown(True)
+        arcade.setActive(True)
+        sent = dict((name, item.colour[3]) for name, item in self.screen.roots[0].children.items())
+        self.assertEqual(sent, dict(dict.fromkeys(('top', 'right', 'bottom', 'left'), self.flash['_textOpacity'](50)),
+                                    centre=self.flash['_textOpacity'](25)))
 
     def test_texture_marker_without_circle_opacity_has_only_the_centre(self):
         self.assertOnlyPieces(['centre'], serverReticleAimingCircleOpacity=0, serverReticleGunMarkerOpacity=100)
