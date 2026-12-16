@@ -38,6 +38,10 @@ VIEW_NAMES = {CROSSHAIR_VIEW_ID.ARCADE: 'arcade', CROSSHAIR_VIEW_ID.SNIPER: 'sni
 TEXTURE_STYLE = 4
 TEXTURE_PATH = 'gui/serverreticle/diamond/%s.dds'
 TEXTURE_SIZE = 16
+# Measured in game, not taken from the client's code: the radius of the native circle for each pixel of native size.
+# The size comes from a diameter (VehicleGunRotator), and the engine's own conversion to a circle is compiled code.
+# EU #1011, T-34, sniper x16, stopped, aim closed, 2560x1440: size 87.5 px, native server circle 75.5 px (0.863).
+TEXTURE_RADIUS = 0.86
 # From the edge of the circle to the middle of a piece, in pixels.
 TEXTURE_GAP = 7.5
 TEXTURE_PIECES = (('top', 0, 1), ('right', 1, 0), ('bottom', 0, -1), ('left', -1, 0), ('centre', 0, 0))
@@ -365,12 +369,13 @@ class TextureGunMarker(GunMarkerComponent):
                      self._mode(), size, radius, width, height, self._scale, reticle.reticleScaleFactor)
 
     def _resize(self, size, duration):
-        """Place the pieces around the native size, which is the circle's radius in pixels."""
+        """Place the pieces around the circle that the game draws for this native size in pixels."""
         if size <= 0:
             return None
         width, height = GUI.screenResolution()[:2]
         # The native provider applies the same limits to its own circle.
-        radius = min(max(size, aih_constants.GUN_MARKER_MIN_SIZE * self._scale), min(width, height))
+        size = min(max(size, aih_constants.GUN_MARKER_MIN_SIZE * self._scale), min(width, height))
+        radius = TEXTURE_RADIUS * size
         distance = 2.0 * (radius + TEXTURE_GAP * self._scale)
         for _, mover, x, y in self._pieces:
             # The screen goes from -1 to 1 in both directions.

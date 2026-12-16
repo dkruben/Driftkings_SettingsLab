@@ -906,14 +906,23 @@ class AimingReticlesTests(RuntimeTest):
         self.assertTrue(window.mover.target.onlyFront)
         self.serverSize(300.0, kind=1)
         self.assertFalse(window.visible)  # The client reticle's size is not for this marker.
-        for size, distance in ((60.0, 67.5), (90.0, 97.5), (5000.0, 1087.5), (3.0, 25.5)):
+        for size, distance in ((60.0, 59.1), (90.0, 84.9), (5000.0, 936.3), (3.0, 22.98)):
             self.serverSize(size)
             self.assertEqual(self.pieces(), {'top': (0, distance), 'right': (distance, 0), 'bottom': (0, -distance),
                                              'left': (-distance, 0), 'centre': (0, 0)})
         self.assertEqual(window.children['top'].mover.eta, 0.1)
         self.assertEqual(self.log, [
             'Texture marker created: mode=ARCADE open=1',
-            'Texture marker size: mode=ARCADE size=60.0 radius=60.0 screen=1920x1080 scale=1.0 correction=1.355'])
+            'Texture marker size: mode=ARCADE size=60.0 radius=51.6 screen=1920x1080 scale=1.0 correction=1.355'])
+
+    def test_texture_marker_matches_the_native_circle_measured_in_game(self):
+        arcade, sniper = self.textureMarkers()
+        sniper.setShown(True)
+        sniper.setActive(True)
+        # Aim closed, sniper x16, 2560x1440: T-34 on EU #1011 and Tiger I on NA #1012.
+        for size, circle in ((87.5, 75.5), (89.4, 77.0)):
+            self.serverSize(size)
+            self.assertAlmostEqual(self.pieces()['top'][1] - self.flash['TEXTURE_GAP'], circle, delta=0.5)
 
     def test_texture_marker_is_visible_only_in_its_view_and_is_removed_with_it(self):
         arcade, sniper = self.textureMarkers()
@@ -929,7 +938,7 @@ class AimingReticlesTests(RuntimeTest):
         self.assertIsNone(first.mover.target)
         self.assertEqual(len(self.crosshair.onGunMarkerStateChanged.handlers), 1)
         self.serverSize(80.0)
-        self.assertEqual(self.pieces()['top'], (0, 87.5))
+        self.assertEqual(self.pieces()['top'], (0, 76.3))
         self.assertFalse(first.visible)
         sniper.setShown(False)  # The V key.
         self.serverSize(90.0)
