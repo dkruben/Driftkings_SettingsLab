@@ -32,7 +32,7 @@
           "target": "res/gui/flash/driftkingsreticle.swf",
           "generator": "reticle_flash"
         },
-        "mod/res/gui/serverreticle/**"
+        "mod/res/system/fonts/**"
       ]
     },
     "artillery_blast_radius": {

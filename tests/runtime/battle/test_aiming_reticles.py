@@ -5,6 +5,7 @@ import json
 import os
 import re
 import struct
+from xml.etree import ElementTree
 
 from support import Event, RuntimeTest, Settings, game_source, module, stub
 
@@ -102,11 +103,8 @@ class MarkerComponent(object):
 
 class Item(object):
     """An engine GUI component, as far as the texture marker uses one."""
-    eSizeMode, ePositionMode = module(PIXEL='pixel size'), module(CLIP='clip position')
-    eMaterialFX, eFilterType = module(SOLID='solid', BLEND='blend'), module(LINEAR='linear')
-
-    def __init__(self, texture):
-        self.texture, self.children, self.position, self.visible = texture, {}, [0, 0, 0], True
+    def __init__(self, text):
+        self.text, self.children, self.position, self.visible = text, {}, [0, 0, 0], True
 
     def addChild(self, item, name):
         self.children[name] = item
@@ -115,9 +113,26 @@ class Item(object):
         setattr(self, name, shader)
 
 
+class Text(Item):
+    """Engine text. It uses its default font in place of one that it cannot load."""
+    fonts = ('driftkings_reticle.font',)
+    _font = 'default_medium.font'
+
+    @property
+    def font(self):
+        return self._font
+
+    @font.setter
+    def font(self, name):
+        self._font = name if name in self.fonts else Text._font
+
+
 class Screen(object):
     """The engine's GUI module. It keeps the components that the player could see."""
-    Window, Simple = Item, Item
+    Window, Text = Item, Text
+    # Only its names are here: the engine ignores the colour and the opacity of a plain texture.
+    Simple = module(eSizeMode=module(PIXEL='pixel size'), ePositionMode=module(CLIP='clip position'),
+                    eMaterialFX=module(SOLID='solid', BLEND='blend'), eFilterType=module(LINEAR='linear'))
 
     def __init__(self):
         self.roots, self.size, self.error = [], (1920.0, 1080.0), None
@@ -934,7 +949,54 @@ class AimingReticlesTests(RuntimeTest):
         for name in ('top', 'right', 'bottom', 'left'):
             self.assertEqual(items[name].colour, (205.0, 0.0, 244.0, 102.0))
         self.assertEqual(items['centre'].colour, (205.0, 0.0, 244.0, 255.0))
-        self.assertEqual(set(item.filterType for item in items.values()), {'linear'})
+        self.assertEqual(dict((name, item.text) for name, item in items.items()),
+                         {'top': 'A', 'right': 'A', 'bottom': 'A', 'left': 'A', 'centre': 'B'})
+        self.assertEqual(set((item.font, item.explicitSize, item.materialFX, item.filterType) for item in items.values()),
+                         {('driftkings_reticle.font', True, 'blend', 'linear')})
+
+    def assertOnlyPieces(self, names, **changes):
+        """Use the V key and change the view again and again: the missing pieces never come back."""
+        arcade, sniper = self.textureMarkers(**changes)
+        visible = lambda: [sorted(item.children) for item in self.screen.roots if item.visible]
+        type(arcade).serverState = (module(size=60.0), ())
+        arcade.setActive(True)
+        for active, other in ((arcade, sniper), (sniper, arcade), (arcade, sniper)):
+            other.setActive(False)
+            active.setActive(True)
+            for shown, expected in ((True, [names]), (False, []), (True, [names])):
+                for marker in (arcade, sniper):
+                    marker.setShown(shown)
+                self.serverSize(80.0)
+                self.assertEqual(visible(), expected)
+        for marker in (arcade, sniper):
+            marker.destroy()
+        self.assertEqual(self.screen.roots, [])
+        self.assertTrue(self.log[-1].endswith('open=0'))
+
+    def test_texture_marker_without_circle_opacity_has_only_the_centre(self):
+        self.assertOnlyPieces(['centre'], serverReticleAimingCircleOpacity=0, serverReticleGunMarkerOpacity=100)
+
+    def test_texture_marker_without_gun_marker_opacity_has_only_the_four_pieces(self):
+        self.assertOnlyPieces(['bottom', 'left', 'right', 'top'], serverReticleAimingCircleOpacity=100,
+                              serverReticleGunMarkerOpacity=0)
+
+    def test_texture_marker_without_any_opacity_has_no_pieces(self):
+        self.assertOnlyPieces([], serverReticleAimingCircleOpacity=0, serverReticleGunMarkerOpacity=0)
+
+    def test_texture_marker_with_little_opacity_keeps_every_piece(self):
+        self.assertOnlyPieces(['bottom', 'centre', 'left', 'right', 'top'], serverReticleAimingCircleOpacity=1,
+                              serverReticleGunMarkerOpacity=1)
+
+    def test_texture_marker_is_not_drawn_with_a_font_of_the_game(self):
+        arcade, sniper = self.textureMarkers()
+        self.addCleanup(setattr, Text, 'fonts', Text.fonts)
+        Text.fonts = ()
+        for unused in range(2):
+            arcade.setShown(True)
+            arcade.setActive(True)
+            self.serverSize(60.0)
+        self.assertEqual(self.screen.roots, [])
+        self.assertEqual(self.log, ['Could not draw the texture marker'])
 
     def test_texture_marker_size_option_changes_the_pieces_and_not_their_places(self):
         self.textureMarkers()
@@ -1021,17 +1083,42 @@ class AimingReticlesTests(RuntimeTest):
             change(value)
             self.assertEqual(shown, dict.fromkeys(names, expected))
 
-    def test_texture_files_have_the_size_that_the_marker_expects(self):
+    def test_font_file_places_each_symbol_in_the_middle_of_its_character(self):
+        folder = os.path.join(ROOT, 'mod', 'res')
+        font = ElementTree.parse(os.path.join(folder, 'system', 'fonts', self.flash['TEXTURE_FONT'])).getroot()
         size = 2 * self.flash['TEXTURE_SIZE']
-        for name in [piece[0] for piece in self.flash['TEXTURE_PIECES']]:
-            path = os.path.join(ROOT, 'mod', 'res', *(self.flash['TEXTURE_PATH'] % name).split('/'))
-            with open(path, 'rb') as stream:
-                data = stream.read()
-            self.assertEqual((data[:4], struct.unpack_from('<2I', data, 12)), (b'DDS ', (size, size)), name)
-            self.assertEqual(len(data), 128 + size * size * 4, name)
-            # White and grey only: the engine adds the colour.
-            self.assertEqual(data[128::4], data[129::4], name)
-            self.assertEqual(data[128::4], data[130::4], name)
+        first, last = [int(font.findtext('creation/' + name)) for name in ('startChar', 'endChar')]
+        symbols = sorted(set(piece[1] for piece in self.flash['TEXTURE_PIECES']))
+        self.assertEqual([chr(code) for code in range(first, last + 1)], symbols)
+        # A margin would make the character larger than its symbol. Without this line the engine uses 1.
+        self.assertEqual(float(font.findtext('creation/effectsMargin')), 0)
+        self.assertEqual(int(font.findtext('generated/height')), size)
+        self.assertEqual(font.findtext('generated/widths'), '%04x' % size * len(symbols))
+        with open(os.path.join(folder, *font.findtext('generated/map').split('/')), 'rb') as stream:
+            data = bytearray(stream.read())
+        height, width = struct.unpack_from('<2I', bytes(data), 12)
+        self.assertEqual(bytes(data[:4]), b'DDS ')
+        self.assertEqual([float(value) for value in font.findtext('generated/mapDimensions').split()], [width, height])
+        self.assertEqual(len(data), 128 + width * height * 4)
+        # White and grey only: the engine adds the colour.
+        self.assertEqual(data[128::4], data[129::4])
+        self.assertEqual(data[128::4], data[130::4])
+        places = font.findtext('generated/uvs')
+        self.assertEqual(len(places), 8 * len(symbols))
+        drawn = 0
+        for index, symbol in enumerate(symbols):
+            left = int(places[8 * index:8 * index + 4], 16)
+            top = int(places[8 * index + 4:8 * index + 8], 16) + 1  # The engine adds this row.
+            opacity = [[data[131 + 4 * (y * width + x)] for x in range(left, left + size)]
+                       for y in range(top, top + size)]
+            total = sum(map(sum, opacity))
+            self.assertTrue(total, symbol)
+            drawn += total
+            for lines in (opacity, zip(*opacity)):
+                middle = sum((place + 0.5) * sum(line) for place, line in enumerate(lines)) / total
+                self.assertAlmostEqual(middle, size / 2.0, delta=0.01)
+        # Nothing else in the map can reach the edge of a character.
+        self.assertEqual(drawn, sum(data[131::4]))
 
     def test_unreadable_colour_uses_the_default(self):
         colour = self.flash['_colour']

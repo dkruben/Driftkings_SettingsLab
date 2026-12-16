@@ -100,13 +100,13 @@ class OwnWindowCatalogTests(unittest.TestCase):
         assets = [item for manifest in read_components(catalog.ROOT, config['components']['source'])
                   for asset in manifest['assets']
                   for item in expand_asset(catalog.ROOT, asset, config['assets']['exclude'])]
-        # Independent packaging baseline. 339 = 334 + the five textures of the server reticle prototype.
+        # Independent packaging baseline. 336 = 334 + the font of the server reticle prototype (description and map).
         # 334 = 333 + the server reticle movie.
         # 333 = 332 + the optional Remove Fog helper (exe and helper.json), restored
         # as an optional, default-OFF feature, minus the unreferenced SettingsLab icon autoaimopt.svg (Phase 11.6).
         # The standalone HUD preview script hud.js was removed in Phase 10.3.2.
-        self.assertEqual(len(assets), 339)
-        self.assertEqual(len({item['target'] for item in assets}), 339)
+        self.assertEqual(len(assets), 336)
+        self.assertEqual(len({item['target'] for item in assets}), 336)
         self.assertEqual(catalog.validate(plan={'assets': assets})['native'], 20)
         with self.assertRaisesRegex(ValueError, 'Duplicate packaging target'):
             catalog.validate(plan={'assets': assets + assets[:1]})

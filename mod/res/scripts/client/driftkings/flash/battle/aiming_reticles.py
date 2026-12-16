@@ -34,10 +34,13 @@ ARTWORK_COLOUR = 0x35E0F2
 VIEW_NAMES = {CROSSHAIR_VIEW_ID.ARCADE: 'arcade', CROSSHAIR_VIEW_ID.SNIPER: 'sniper',
               CROSSHAIR_VIEW_ID.STRATEGIC: 'strategic'}
 
-# Prototype: the diamond is drawn with engine textures, because the engine rejects the markers of our movie.
+# Prototype: the diamond is drawn by the engine, because the engine rejects the markers of our movie.
 TEXTURE_STYLE = 4
-TEXTURE_PATH = 'gui/serverreticle/diamond/%s.dds'
-# Pixels of a piece on the screen at 100 %. The files have twice as many, to stay sharp up to 200 %.
+# The engine applies colour and opacity to text and not to plain textures, so the pieces are characters of our own font.
+# In the font file, the engine starts each character one row below the 'uvs' value, and adds a margin of one pixel
+# unless 'effectsMargin' is 0.
+TEXTURE_FONT = 'driftkings_reticle.font'
+# Pixels of a piece on the screen at 100 %. The font has twice as many, to stay sharp up to 200 %.
 TEXTURE_SIZE = 16
 # Measured in game, not taken from the client's code: the radius of the native circle for each pixel of native size.
 # The size comes from a diameter (VehicleGunRotator), and the engine's own conversion to a circle is compiled code.
@@ -45,10 +48,10 @@ TEXTURE_SIZE = 16
 TEXTURE_RADIUS = 0.86
 # From the edge of the circle to the middle of a piece, in pixels.
 TEXTURE_GAP = 7.5
-# Name, direction from the aim, and the opacity option. As in the native reticle, 'mixing' is the circle and 'gunTag'
-# is the marker in its middle. This style has no circle line, so the four pieces around the circle stand for it.
-TEXTURE_PIECES = (('top', 0, 1, 'mixing'), ('right', 1, 0, 'mixing'), ('bottom', 0, -1, 'mixing'),
-                  ('left', -1, 0, 'mixing'), ('centre', 0, 0, 'gunTag'))
+# Name, character, direction from the aim, and the opacity option. As in the native reticle, 'mixing' is the circle and
+# 'gunTag' is the marker in its middle. This style has no circle line, so the four pieces around it stand for the circle.
+TEXTURE_PIECES = (('top', 'A', 0, 1, 'mixing'), ('right', 'A', 1, 0, 'mixing'), ('bottom', 'A', 0, -1, 'mixing'),
+                  ('left', 'A', -1, 0, 'mixing'), ('centre', 'B', 0, 0, 'gunTag'))
 
 
 def set_state(state):
@@ -239,7 +242,7 @@ class ArtworkCrosshairContainer(CustomCrosshairContainer):
 
 
 class TextureGunMarker(GunMarkerComponent):
-    """A server marker made of engine textures around the dispersion circle.
+    """A server marker made of engine text around the dispersion circle.
 
     The engine moves the window with the native server provider. Python only sets the size when the server
     aim changes, and the engine animates it. The window exists from the first use of the view until destroy().
@@ -332,11 +335,20 @@ class TextureGunMarker(GunMarkerComponent):
         colour = _colour(settings['colour'])
         # Only the pieces change size. Their middle stays at the same distance from the circle.
         self._pieceSize = TEXTURE_SIZE * settings['size'] / 100.0
-        for name, x, y, opacity in TEXTURE_PIECES:
-            item = GUI.Simple(TEXTURE_PATH % name)
+        for name, symbol, x, y, opacity in TEXTURE_PIECES:
+            # A piece without opacity is not created, so no later change of view can show it.
+            if not settings[opacity]:
+                continue
+            item = GUI.Text(symbol)
+            default = item.font
+            item.font = TEXTURE_FONT
+            if item.font == default:
+                # The engine goes back to its own font, which would draw letters.
+                raise ValueError('The engine did not load ' + TEXTURE_FONT)
+            item.explicitSize = True
             item.materialFX = GUI.Simple.eMaterialFX.BLEND
             item.filterType = GUI.Simple.eFilterType.LINEAR
-            # The engine multiplies the texture by this value, from 0 to 255. White takes the colour, black stays black.
+            # From 0 to 255. White takes the colour, and the black outline stays black.
             item.colour = (float(colour >> 16), float(colour >> 8 & 255), float(colour & 255),
                            settings[opacity] * 255 / 100.0)
             self._pieces.append((item, self._prepare(item), x, y))
