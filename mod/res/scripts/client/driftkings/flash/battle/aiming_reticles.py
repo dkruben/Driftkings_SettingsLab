@@ -2,24 +2,25 @@
 """Native Flash crosshair containers, AS3 linkages and marker factories."""
 import math
 
+from account_helpers.settings_core.settings_constants import GRAPHICS, SPGAim
 import aih_constants
 from AvatarInputHandler import aih_global_binding
 from constants import SERVER_TICK_LENGTH
 import GUI
-import Math
-from account_helpers.settings_core.settings_constants import GRAPHICS, SPGAim
 from gui import DEPTH_OF_GunMarker
+from gui.battle_control.battle_constants import CROSSHAIR_VIEW_ID
 from gui.Scaleform.daapi.view.battle.shared import SharedPage
 from gui.Scaleform.daapi.view.battle.shared.crosshair import CrosshairPanelContainer, gm_factory
 from gui.Scaleform.daapi.view.battle.shared.crosshair.gm_components import GunMarkerComponent, GunMarkersComponents
 from gui.Scaleform.daapi.view.battle.shared.crosshair.gm_factory import _ControlMarkersFactory
 from gui.Scaleform.daapi.view.battle.shared.crosshair.plugins import (_SETTINGS_KEY_TO_VIEW_ID, _SETTINGS_KEYS,
                                                                       _SETTINGS_VIEWS)
-from gui.Scaleform.daapi.view.battle.shared.crosshair.settings import CROSSHAIR_ITEM_PATH_FORMAT, CROSSHAIR_RADIUS_MC_NAME
+from gui.Scaleform.daapi.view.battle.shared.crosshair.settings import (CROSSHAIR_ITEM_PATH_FORMAT,
+                                                                       CROSSHAIR_RADIUS_MC_NAME)
 from gui.Scaleform.daapi.view.external_components import ExternalFlashSettings
 from gui.Scaleform.genConsts.GUN_MARKER_VIEW_CONSTANTS import GUN_MARKER_VIEW_CONSTANTS
-from gui.battle_control.battle_constants import CROSSHAIR_VIEW_ID
 from helpers import dependency
+import Math
 from skeletons.account_helpers.settings_core import ISettingsCore
 from skeletons.gui.battle_session import IBattleSessionProvider
 
