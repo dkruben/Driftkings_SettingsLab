@@ -3,8 +3,8 @@
 **A customizable interface modpack for World of Tanks**: battle statistics, hangar enhancements, aiming tools, vehicle markers and one integrated settings panel.
 
 [![Latest release](https://img.shields.io/github/v/release/dkruben/Driftkings_SettingsLab?label=Latest%20release)](https://github.com/dkruben/Driftkings_SettingsLab/releases/latest)
-[![World of Tanks 2.4.2.1](https://img.shields.io/badge/World_of_Tanks-2.4.2.1-red)](https://worldoftanks.eu/)
-[![EU 2.4.2.2 candidate](https://img.shields.io/badge/EU_2.4.2.2-0.1.11_candidate-orange)](docs/releases/0.1.11-readiness.md)
+[![0.1.11 Stable](https://img.shields.io/badge/0.1.11-Stable-brightgreen)](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.11)
+[![World of Tanks EU 2.4.2.2 build 1018](https://img.shields.io/badge/WoT_EU-2.4.2.2_%231018-red)](docs/releases/0.1.11-validation.md)
 [![Discord](https://img.shields.io/badge/Discord-Community-5865F2)](https://discord.gg/k2Stjv5fS5)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-green)](licence)
 
@@ -12,16 +12,15 @@
 
 ## Download
 
-| | |
+The latest published release is **[Driftkings 0.1.11 Stable](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.11)** for **World of Tanks EU SD 2.4.2.2 #1018**.
+
+| Download | When to use it |
 | --- | --- |
-| **Latest published release** | **[Driftkings 0.1.10](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.10)** for World of Tanks **2.4.2.1** |
-| **Signed candidate** | **0.1.11 Stable** for WoT **EU SD 2.4.2.2 #1018** has been signed. Automated checks and the isolated update from 0.1.10 passed. The owner waived further EU gameplay testing for this candidate. [Validation record](docs/releases/0.1.11-validation.md). Protected approval and publication are pending. |
-| Release page | [github.com/dkruben/Driftkings_SettingsLab/releases](https://github.com/dkruben/Driftkings_SettingsLab/releases) |
-| Community | [Discord](https://discord.gg/k2Stjv5fS5) |
+| [Windows installer](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/Driftkings-0.1.11-WoT-2.4.2.2-Setup.exe) | Recommended for a fresh installation or an update. |
+| [Manual ZIP](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/Driftkings-0.1.11-WoT-2.4.2.2.zip) | Install the WOTMOD yourself. The archive includes the default settings for new installations. |
+| [WOTMOD only](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/driftkings.wotmod) | Replace the mod file if you already have your settings. |
 
-**Playing EU 2.4.2.2?** Wait for [0.1.11 to appear on the releases page](https://github.com/dkruben/Driftkings_SettingsLab/releases). The 0.1.10 download targets 2.4.2.1.
-
-Choose the installer or the manual ZIP for your game version. Get all required files from the same release. Keep the `SHA256SUMS.txt` file to verify your downloads.
+[SHA-256 checksums](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/SHA256SUMS.txt) · [Detached signature](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/SHA256SUMS.txt.sig) · [All releases](https://github.com/dkruben/Driftkings_SettingsLab/releases)
 
 ## What it offers
 
@@ -40,14 +39,15 @@ Driftkings is a standalone package: it needs no other mod and includes its own i
 
 | Area | Status |
 | --- | --- |
-| 0.1.11 candidate | EU SD 2.4.2.2 #1018 only. The owner accepted the remaining risk without an in-game test of this signed package. NA, ASIA and CN are outside the scope of 0.1.11. |
-| Game version (0.1.10) | [World of Tanks 2.4.2.1](docs/releases/0.1.10-validation.md) |
-| Game version (0.1.9) | World of Tanks **2.4.2.1** |
+| 0.1.11 Stable | **EU SD 2.4.2.2 #1018 only.** NA, ASIA and CN are outside the scope of this release. |
+| EU validation | Automated checks and the isolated update from 0.1.10 passed. The owner waived in-game testing of the signed package. [Validation record](docs/releases/0.1.11-validation.md) |
+| Game version (0.1.10, historical) | [World of Tanks 2.4.2.1](docs/releases/0.1.10-validation.md) |
+| Game version (0.1.9, historical) | World of Tanks **2.4.2.1** |
 | Game version (0.1.8, historical) | World of Tanks **2.4.2.0** |
 | Production regions for 0.1.9 | **EU, NA, ASIA and CN**, subject to the verification status below |
 | Other regions | Not supported |
 
-Verification status for 0.1.9:
+### Historical verification for 0.1.9
 
 | Region | Client build | Status |
 | --- | --- | --- |
@@ -64,7 +64,7 @@ Close World of Tanks before you install or update. Check your client version aga
 
 ### Option 1 – Windows installer (recommended)
 
-1. Download the `Driftkings-<version>-WoT-<game version>-Setup.exe` file for your game version from the release page and run it.
+1. Download and run the [0.1.11 Windows installer](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/Driftkings-0.1.11-WoT-2.4.2.2-Setup.exe).
 2. Choose your language and confirm the game folder (the one that contains `version.xml`).
 3. Pick **Recommended**, **Complete** or **Custom** and choose the components to enable.
 4. Start the game and open **Driftkings settings** from the launcher in the hangar footer.
@@ -73,12 +73,12 @@ The installer keeps your existing settings when you reinstall. To choose the com
 
 ### Option 2 – Manual installation
 
-1. Download the `Driftkings-<version>-WoT-<game version>.zip` file from the same release.
+1. Download the [0.1.11 manual ZIP](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/Driftkings-0.1.11-WoT-2.4.2.2.zip).
 2. Extract its `mods` folder into the game folder and merge it with the existing one.
-3. For a new installation only, also download `Driftkings-defaults.zip` from the same release and extract it into the game folder. Do not do this when updating; your settings live in `mods/configs/driftkings`.
+3. **New installation only** — extract the included `Driftkings-defaults.zip` into the game folder. When updating, skip this step to keep your settings in `mods/configs/driftkings`.
 4. Start the game and open **Driftkings settings** from the launcher in the hangar footer.
 
-The package is installed to `mods/<game version>/driftkings.wotmod`. Make sure the folder matches your game version.
+The package is installed to `mods/2.4.2.2/driftkings.wotmod`. Make sure the folder matches your game version.
 
 ### Updating
 
@@ -110,10 +110,12 @@ Anonymous usage statistics are **off by default**. When you turn them on, the mo
 
 In-game text is available in 18 languages: Chinese (Simplified and Traditional), Czech, German, English, Spanish, French, Hungarian, Italian, Japanese, Korean, Polish, Portuguese, Russian, Thai, Turkish, Ukrainian and Vietnamese. English is the fallback. Translation corrections are welcome on [Discord](https://discord.gg/k2Stjv5fS5).
 
-## Changes in the 0.1.11 candidate
+## What's new in 0.1.11
+
+[Stable release](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.11) · 26 December 2026
 
 - Updated native Gameface, Scaleform and vehicle marker integration for World of Tanks EU 2.4.2.2 build 1018.
-- Display client and server reticles together while keeping your native server aim preference. Choose from six styles — Chevron, Arc, Needle, Diamond, Corners and Dash.
+- You can now display client and server reticles together without changing your native server aim preference. Choose from six styles — Chevron, Arc, Needle, Diamond, Corners and Dash.
 - Updated the vehicle carousel, crew progression tooltips and BattleInfo integration for the EU client.
 - Fixed unsupported disabled-state selectors in the hangar settings launcher.
 
