@@ -1,0 +1,65 @@
+{
+  "source_version": "2.4.2.5556",
+  "game_version": "2.4.2.2",
+  "realm": "EU",
+  "build": "1018",
+  "revision": "2683203",
+  "libraries": [
+    {
+      "name": "eu1018-base_app-1.0-snapshot.swc",
+      "sha256": "ed7fe98c094048a8a9b474eb1f493e1a71b555cd9e2230cdf03382ce516021f0",
+      "package": "gui-part3.pkg",
+      "resource": "gui/flash/swc/base_app-1.0-SNAPSHOT.swc",
+      "library_swf_sha256": "938508f9cfce2811e3af06a83170ed263e9476e4960e38f4c7d388fa3a86594c"
+    },
+    {
+      "name": "eu1018-battle.swc",
+      "sha256": "ac612ff209956c9e147cef65e3f276f4f2574e964222dea162c6f11a65c1ac18",
+      "package": "gui-part4.pkg",
+      "resource": "gui/flash/swc/battle.swc",
+      "library_swf_sha256": "a916f0fd668ab3d579406267033d51ef475114dd86b006f8c989f89d8b8efba8"
+    },
+    {
+      "name": "eu1018-common_i18n_library-1.0-snapshot.swc",
+      "sha256": "7138e27d2b83fca144eed334aa3f65865214e48209e4b24e0682ddab7a362f1f",
+      "package": "gui-part2.pkg",
+      "resource": "gui/flash/swc/common_i18n_library-1.0-SNAPSHOT.swc",
+      "library_swf_sha256": "4ce96048281a6bce97484d18c0bed11f74bb63d8f8f5638999b22228adf768a7"
+    },
+    {
+      "name": "eu1018-common-1.0-snapshot.swc",
+      "sha256": "79705ce23f6c784f020dfff88bf2c11e51882ece91d4beaa9835f373518a08af",
+      "package": "gui-part4.pkg",
+      "resource": "gui/flash/swc/common-1.0-SNAPSHOT.swc",
+      "library_swf_sha256": "4d919b58e48a109cc282c6a94ac8e3843949448bd32ff0979152f1feac3b38e2"
+    },
+    {
+      "name": "eu1018-gui_base-1.0-snapshot.swc",
+      "sha256": "fb052fa01aeaa8d56af268d6dae74d140c03042d3352b8bb7b52b04ac1394ed8",
+      "package": "gui-part1.pkg",
+      "resource": "gui/flash/swc/gui_base-1.0-SNAPSHOT.swc",
+      "library_swf_sha256": "6d8da88a0b263b52cf569eb5e2f6bcdd670023f7856dddaf1fb494d491ab4eb8"
+    },
+    {
+      "name": "eu1018-gui_battle-1.0-snapshot.swc",
+      "sha256": "e5bf8c3fe7f1cdd2cbde9bedf16111375b77ef44fb7d29d7733d63191ff079b2",
+      "package": "gui-part2.pkg",
+      "resource": "gui/flash/swc/gui_battle-1.0-SNAPSHOT.swc",
+      "library_swf_sha256": "893094355bd01723d00c7d1f8b53ae2ec84241c471357909810ad045e5140216"
+    },
+    {
+      "name": "eu1018-gui_lobby-1.0-snapshot.swc",
+      "sha256": "5331efcd40e4467281515673ec8e17aefe6f9a311747ee1e576be111c1ff9a43",
+      "package": "gui-part1.pkg",
+      "resource": "gui/flash/swc/gui_lobby-1.0-SNAPSHOT.swc",
+      "library_swf_sha256": "bc756965baa7d207408740e014b8960bbf33f211a840e4882566486e7b2e3bfa"
+    },
+    {
+      "name": "eu1018-lobby.swc",
+      "sha256": "13c4032547d6e66e231ec26ec0f70d8912ee0239c0f494661aeb4f734bc22638",
+      "package": "gui-part3.pkg",
+      "resource": "gui/flash/swc/lobby.swc",
+      "library_swf_sha256": "683da8b79141ae8d6510a939a21921d5e903fb5f31d189ecea66413d9f7f077a"
+    }
+  ]
+}

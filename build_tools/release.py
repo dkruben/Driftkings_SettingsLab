@@ -58,7 +58,7 @@ from build_tools import validation_record  # noqa: E402
 from build_tools.compiler import sync_release_version, version_contract  # noqa: E402
 from build_tools.package_tools import sha  # noqa: E402
 from build_tools.publication_state import CANDIDATE_FROZEN, candidate_state  # noqa: E402
-from build_tools.validate_build_data import read_json  # noqa: E402
+from build_tools.validate_build_data import read_json, report_target, target_spec  # noqa: E402
 
 STAGES = ('source', 'build', 'signing', 'signature', 'verification', 'validation', 'approval', 'draft', 'publication')
 # Transient GitHub read failures: server errors, timeouts and connection problems. Anything else is final.
@@ -1203,6 +1203,22 @@ def _automated(facts, ci_query):
     return results
 
 
+def validation_game(config, facts, report):
+    '''Resolve the validation version without crediting unsigned source evidence.'''
+    if report and 'source_client' in report:
+        return report_target(config, report)['game_version']
+    name = (report or {}).get('target') or facts.get('target')
+    if not name:
+        return (report or {}).get('gameVersion', config['game']['version'])
+    selected = target_spec(config, name)
+    if selected['development_only']:
+        raise ReleaseError('Development-only target cannot be released: ' + name)
+    game = selected['game_version']
+    if report and report.get('gameVersion', game) != game:
+        raise ReleaseError('Build report target mismatch: gameVersion')
+    return game
+
+
 def _regions(facts, game, report):
     """Regional build and compatibility evidence from trusted inputs; decisions are never set here.
 
@@ -1216,7 +1232,7 @@ def _regions(facts, game, report):
     builds, evidence = {}, {}
     for region in validation_record.record_regions(game):
         targets = sorted((name, item['build']) for name, item in config.get('targets', {}).items()
-                         if item.get('realm') == region)
+                         if item.get('realm') == region and target_spec(config, name)['game_version'] == game)
         pieces = []
         source = (report or {}).get('source_client') or {}
         if targets:
@@ -1312,7 +1328,9 @@ def command_validate(version, verifiers=None, run_suites=False, run_k2=False, ci
         facts = observe(version, None, verifiers)
         if not facts['folderExists']:
             raise ReleaseError('No promoted candidate for %s: run build and sign first' % version)
-        game = read_json(ROOT / 'build_data/build_config.json')['game']['version']
+        config = read_json(ROOT / 'build_data/build_config.json')
+        report = _signed_build_report(facts)
+        game = validation_game(config, facts, report)
         folder = VALIDATION_ROOT / version
         automated = _automated(facts, ci_query)
         suites, suite_notes, suite_refs = _suites(facts, run_suites, suite_runner or run_command, python,
@@ -1321,7 +1339,7 @@ def command_validate(version, verifiers=None, run_suites=False, run_k2=False, ci
         notes.extend(suite_notes)
         k2_text, k2_ref = _k2(facts, run_k2, k2_execute or k2_validation.execute,
                               k2_verify or k2_validation.verify_evidence, folder / 'k2')
-        regions = _regions(facts, game, _signed_build_report(facts))
+        regions = _regions(facts, game, report)
         impact = record_impact(facts, impact_git, impact_published)
         text, problems = _write_draft(facts, automated, k2_text, game, regions, impact)
         folder.mkdir(parents=True, exist_ok=True)

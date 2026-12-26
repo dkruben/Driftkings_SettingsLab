@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 from driftkings._constants import AIMING_RETICLES
-from driftkings.settings.controls_schema import control, options, slider
+from driftkings.settings.controls_schema import color, control, options, slider
 from driftkings.settings.definitions.base import SectionDefinition
 
 
@@ -38,7 +38,11 @@ class AimingReticlesSettings(SectionDefinition):
         return (
             [
                 control(AIMING_RETICLES.SHOW_CLIENT_AND_SERVER_RETICLE_BETA),
-                control(AIMING_RETICLES.SHOW_SERVER_SPG_STRATEGIC_RETICLE)
+                control(AIMING_RETICLES.SHOW_SERVER_SPG_STRATEGIC_RETICLE),
+                options(AIMING_RETICLES.SERVER_RETICLE_STYLE,
+                        [self.i18n['UI_setting_serverReticleStyle_%d' % index] for index in range(7)]),
+                color(AIMING_RETICLES.SERVER_RETICLE_COLOR, AIMING_RETICLES.SERVER_RETICLE_COLOR),
+                slider(AIMING_RETICLES.SERVER_RETICLE_SIZE, 50, 200, 5, '{{value}}%')
             ],
             [
                 slider(AIMING_RETICLES.GUN_MARKER_MINIMUM_SIZE, 0, 32, 1, '{{value}}px'),

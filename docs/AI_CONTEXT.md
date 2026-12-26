@@ -5,10 +5,11 @@ Authoritative technical context for AI development assistants (Claude Code, Code
 ## 1. Project identity
 
 - **Purpose:** an interface modpack for World of Tanks: battle, hangar and aiming enhancements, vehicle markers and one settings panel.
-- **Repository:** `https://github.com/dkruben/Driftkings_SettingsLab` (GPL-3.0). Local workspace: `E:\Wot_Mods_\Drift_Kings_ModPack\Driftkings_SettingsLab`.
+- **Repository:** `https://github.com/dkruben/Driftkings_SettingsLab` (GPL-3.0). Run commands at the root of the local checkout.
 - **Technologies:** client runtime in Python 2.7; build tooling in Python 3; Flash/ActionScript 3 libraries; Gameface UI in ES5 JavaScript (tests with Node 20); installer in Inno Setup 6.7.1 with a small C# helper.
-- **Public release:** **0.1.9 stable** (`v0.1.9`, commit `14eade6e`) for World of Tanks **2.4.2.1**, published 2026-12-02 through the protected gate. Record `docs/releases/0.1.9-validation.md`: EU, ASIA and CN `SOURCE VERIFIED`; NA `OWNER WAIVER`; K2 `FIXED`. Earlier releases (0.1.7, 0.1.8) are historical.
-- **Development:** the owner accepted 0.1.10-rc.1 on EU #1011. Version 0.1.10 is prepared for internal stable staging and owner review. Publication remains subject to section 7.
+- **Public release** [0.1.10 stable](releases/0.1.10-validation.md) for WoT 2.4.2.1.
+- **Historical release** **0.1.9 stable** (`v0.1.9`, commit `14eade6e`) for World of Tanks **2.4.2.1**, published 2026-12-02 through the protected gate. Record `docs/releases/0.1.9-validation.md`: EU, ASIA and CN `SOURCE VERIFIED`; NA `OWNER WAIVER`; K2 `FIXED`. Earlier releases (0.1.7, 0.1.8) are historical.
+- **Development** [0.1.11 direct stable preparation](releases/0.1.11-readiness.md) targets EU SD 2.4.2.2 #1018. No intermediate beta. Publication remains subject to section 7.
 
 ## 2. Approved architecture
 
@@ -39,7 +40,7 @@ All commands run from the repository root.
 
 | Task | Command | Notes |
 | --- | --- | --- |
-| Development WOTMOD | `python -B build_tools/compiler.py --mode dev --target eu1011` | Add `--version X` for a package-only override. Writes only `build/runs/<run>/`. Development output is WOTMOD only. |
+| Development WOTMOD with matching #1011 inputs | `python -B build_tools/compiler.py --mode dev --target eu1011` | Add `--version X` for a package-only override. Writes only `build/runs/<run>/`. Development output is WOTMOD only. |
 | Release staging candidate | `python -B build_tools/compiler.py --mode release --target <verified-target> --channel stable` | The tracked version must already match `build_data/release.json`. Output stays STAGING in the run. |
 | Read-only plan | append `--plan` to any build command | Compiles nothing and writes nothing. |
 | Installer | `python -B build_tools/build_installer.py --artifacts build/runs/<run>/output --compile --attach-to-release` | Adds the Setup and its WGMods ZIP to the staging output. Refused once the candidate is frozen. |
@@ -62,12 +63,38 @@ All commands run from the repository root.
 
 ## 5. Dependencies and toolchain
 
-- **Target configuration:** `build_data/build_config.json` pins WoT 2.4.2.1 production identities at revision 2672068. The verified build-input profile is `eu1011`. The `na1012` and `asia1014` targets still require installed-resource evidence. CN #1013 is a separate reference. Historical `ct995` and `ct996` use the independent 2.4.2.0 CT version.
-- **Canonical sources:** the local snapshot stores are `Driftkings_WoT_Sources/wot-src-EU` (2.4.2.5544), `wot-src-NA` (2.4.2.5545), `wot-src-ASIA` (2.4.2.5543), `wot-src-CN` (2.4.2.5542) and `wot_src_CT` (2.4.2.0 Common Test #996). Do not modify them.
+### Multi-build target selection (Phases 5A to 5C)
+
+The schema remains at version 1. `target_spec` in `build_tools/validate_build_data.py` resolves the effective identity. Legacy production entries with only `realm` and `build` retain the global game version, the matching `production_clients[realm]` pin and the reviewed realm profile. Existing cross-realm aliases retain their own reference checks. CT uses its own build and version table.
+
+| Target | WoT | Build | Revision | WGC snapshot | Resource selection |
+|---|---|---|---|---|---|
+| eu1011 | 2.4.2.1 | 1011 | 2672068 | 2.4.2.5544 | Historical production profile EU |
+| eu1018 | 2.4.2.2 | 1018 | 2683203 | 2.4.2.5556 | Independent EU-only production profile, signed validation pending |
+
+To add a production build alongside an existing one, declare `realm`, `build`, `game_version`, `revision`, `snapshot` and the explicit boolean `development_only` on its target. The optional `overrides` revision is checked against the XML when pinned. Use a separate `reference.production_profiles[<target>]` after review. Target-specific profiles cannot alias another build. Their pinned identity must match the target. Selection by realm alone fails when ambiguous. Explicit selection must agree with the installed client and the reference. The controller resolves a fresh set of generators for each build.
+
+For EU #1018 set `targets.eu1018.game_root` and `targets.eu1018.reference_root` in the ignored local toolchain. The latter must contain `.version_name` and `sources/version.xml`. The reference commit is `9937a1e2d53e96c2af45ecc2eb4c7ba0f19b1f86`. The observed EU client is SD with overrides revision 2683553.
+
+```text
+python -B build_tools/compiler.py --mode dev --target eu1018 --plan
+```
+
+With the [EU inputs](releases/2.4.2.2-eu1018-inputs.md) available, the development plan checks all 17 generator selections, 13 Gameface transformations, the four reviewed dependency chunks, the native movie, the Flash libraries and required tools. Expect `buildable: true`, no blockers and exit code 0 for the verified EU SD installation. A partial profile is diagnostic-only. Never substitute another build's resources. The eu1018 profile permits production planning. Its dev and debug packages still carry the compiled development restriction. Only release mode may use its production updater. The successful plan gives no runtime or publication approval.
+
+For a separately authorized development build use `python -B build_tools/compiler.py --mode dev --target eu1018`. Two byte-identical development builds preceded a limited special-mode session. Use `python -B build_tools/compiler.py --mode release --target eu1018 --plan` for read-only production checks. The official unsigned build requires the merged artifact commit. For isolated tests use `node tests/frontend/lobby/test_eu1018_gameface.js` and the Python suite in `tests/build/test_eu1018_inputs.py`. The optional `DK_EU1018_BATTLEINFO_FIXTURE` selects an isolated, unmodified BattleInfo input for `node tests/frontend/lobby/test_native_results.js`. For EU-only testing set `DK_CT_SOURCES` to an empty fixture directory. Never commit game bundles.
+
+For the matching EU SD client use `python -B build_tools/acquire_flash_inputs.py --realm EU --build 1018 --client <client-root> --install-tree`. Verify with `python -B build_tools/acquire_flash_inputs.py --realm EU --build 1018 --check-cache`. Keep proprietary libraries ignored. Each independent profile pins the raw SHA-256 of every selected manifest. Update pins only after reviewing the corresponding inputs and outputs. List missing Gameface contracts explicitly in `pending_gameface`. Do not point them at historical files. The catalog version list in `build_data/locales.json` permits explicit reuse after validation.
+
+The WoT version determines the distribution directory, release metadata and evidence. The package version in WOTMOD `meta.xml` stays the DSL version. For a target-specific blank validation record use `validation_record.py new <DSL-version> --target <target> --commit <commit> --package-sha256 <digest>`. Omitting the target retains the legacy production version. Release eligibility still requires separate verified evidence and the existing approval process.
+
+### Local inputs
+
+- **Canonical sources:** the local snapshot stores are `Driftkings_WoT_Sources/wot-src-EU` (2.4.2.5544), `wot-src-EU1018` (2.4.2.5556), `wot-src-NA` (2.4.2.5545), `wot-src-ASIA` (2.4.2.5543), `wot-src-CN` (2.4.2.5542) and `wot_src_CT` (2.4.2.0 Common Test #996). Do not modify them.
 - **Local toolchain:** `build_data/toolchain.local.json` (git-ignored). Path precedence: CLI argument, then `DK_*` environment variable, then the `targets` section for the selected target, then the local default, then discovery.
 - **Required tools:** Python 2.7 (for the compile worker), Flex SDK (`mxmlc`), Java 8, the Adobe Animate `playerglobal.swc`, a C# compiler (Roslyn preferred), Inno Setup 6.7.1 and Node 20.
 - **Reference handling:** only eight reviewed Python reference files may be compared after CRLF-to-LF normalization. Bare CR is refused, and every other byte is compared exactly. Binary resources, SWF, SWC, WOTMOD, patch files and signed manifests are compared by raw SHA-256.
-- **EU Flash inputs:** populate the ignored local SWCs from the matching client with `python -B build_tools/acquire_flash_inputs.py --realm EU --build 1011 --client <client-root> --install-tree`. The manifest and the embedded SWF digests pin the acquired libraries.
+- **EU #1011 Flash inputs:** populate the ignored local SWCs from the matching client with `python -B build_tools/acquire_flash_inputs.py --realm EU --build 1011 --client <client-root> --install-tree`. The manifest and the embedded SWF digests pin the acquired libraries.
 - **Machine-specific:** drive letters, game folders and tool paths. These are not architecture.
 - **Never put private keys, credentials, tokens or secrets in the repository or in any document.**
 

@@ -2,19 +2,20 @@
 import aih_constants
 from aih_constants import GUN_MARKER_FLAG
 import AvatarInputHandler
-from AvatarInputHandler.gun_marker_ctrl import _SPGGunMarkerController
+from AvatarInputHandler import gun_marker_ctrl
+from AvatarInputHandler.control_modes import _GunControlMode
+from AvatarInputHandler.gun_marker_ctrl import _DefaultGunMarkerController, _SPGGunMarkerController
 import BattleReplay
 import BigWorld
-from constants import AIMING_MODE, SERVER_TICK_LENGTH
+from gui.battle_control.controllers.crosshair_proxy import GunMarkersSetInfo
 from gui.Scaleform.daapi.view.battle.shared.crosshair import gm_factory
 from helpers import dependency
-import Math
 from skeletons.account_helpers.settings_core import ISettingsCache, ISettingsCore
 import VehicleGunRotator
 
 from driftkings._constants import AIMING_RETICLES, GLOBAL
 from driftkings.core.hooks import override
-from driftkings.game_constants import ARENA_PERIOD, CTRL_MODE_NAME, GUN_MARKER_TYPE
+from driftkings.game_constants import CTRL_MODE_NAME, GUN_MARKER_TYPE
 from driftkings.logger import get_logger
 from driftkings.settings.definitions.battle.aiming_reticles import AimingReticlesSettings
 from driftkings.settings.service import affects, settings_service
@@ -25,7 +26,6 @@ class ReticleState(object):
     def __init__(self, config):
         self.config = config
         self.active = False
-        self._settingsCache = None
         self.reticleScaleFactor = 1
         self.showClientAndServerReticle = False
         self.customServerReticleSettings = {}
@@ -51,7 +51,6 @@ class ReticleState(object):
             return
         self.active = False
         settings_service.onModSettingsChanged.disconnect(self.onModSettingsChanged)
-        self.cancelServerAiming()
         aih_constants.GUN_MARKER_MIN_SIZE = self._originalMinSize
         set_linkages(self._originalLinkages)
         self.reticleScaleFactor = 1
@@ -74,44 +73,70 @@ class ReticleState(object):
             correction = data[AIMING_RETICLES.PERCENT_CORRECTION] / 100.0 if enabled else 0
             self.reticleScaleFactor = 1.71 * correction + (1 - correction)
         if full or affects(changes, AIMING_RETICLES.SHOW_CLIENT_AND_SERVER_RETICLE_BETA):
-            self.showClientAndServerReticle = bool(enabled
-                                                   and data[AIMING_RETICLES.SHOW_CLIENT_AND_SERVER_RETICLE_BETA])
-            set_linkages(self._customLinkages if self.showClientAndServerReticle else self._originalLinkages)
-            if not self.showClientAndServerReticle:
-                self.cancelServerAiming()
+            if not enabled or not data[AIMING_RETICLES.SHOW_CLIENT_AND_SERVER_RETICLE_BETA]:
+                self.releaseServerReticle()
         for field, key in (('gunTag', AIMING_RETICLES.SERVER_RETICLE_GUN_MARKER_OPACITY),
                            ('gunTagType', AIMING_RETICLES.SERVER_RETICLE_GUN_MARKER_SHAPE),
                            ('mixing', AIMING_RETICLES.SERVER_RETICLE_AIMING_CIRCLE_OPACITY),
-                           ('mixingType', AIMING_RETICLES.SERVER_RETICLE_AIMING_CIRCLE_SHAPE)):
+                           ('mixingType', AIMING_RETICLES.SERVER_RETICLE_AIMING_CIRCLE_SHAPE),
+                           ('style', AIMING_RETICLES.SERVER_RETICLE_STYLE),
+                           ('colour', AIMING_RETICLES.SERVER_RETICLE_COLOR),
+                           ('size', AIMING_RETICLES.SERVER_RETICLE_SIZE)):
             if full or affects(changes, key):
                 self.customServerReticleSettings[field] = data[key]
         if full or affects(changes, AIMING_RETICLES.SHOW_SERVER_SPG_STRATEGIC_RETICLE):
             self.enableSpgStrategicReticle = bool(enabled and data[AIMING_RETICLES.SHOW_SERVER_SPG_STRATEGIC_RETICLE])
 
-    def ensureServerAiming(self):
-        if not self.active or not self.showClientAndServerReticle:
-            return
+    def releaseServerReticle(self, restoreAim=True):
+        if self.showClientAndServerReticle:
+            self.showClientAndServerReticle = False
+            set_linkages(self._originalLinkages)
+            if restoreAim:
+                _setServerAim(_nativeServerAim())
+
+    def usesServerAim(self):
+        # Replays carry their own aiming data and never request more.
+        return self.showClientAndServerReticle and not BattleReplay.isPlaying()
+
+    def canShowBoth(self, info):
+        return (self.showClientAndServerReticle and not BattleReplay.isPlaying()
+                and info.isServerMarkerActivated and info.isClientMarkerActivated
+                and info.serverMarkerDataProvider is not None and info.clientMarkerDataProvider is not None)
+
+    def prepareServerReticle(self):
+        # Decide once per page. A container cannot be added safely later.
+        if not self.active:
+            return False
+        data = settings_service.getComponentDict(self.config)
+        enabled = bool(data[GLOBAL.ENABLED] and data[AIMING_RETICLES.SHOW_CLIENT_AND_SERVER_RETICLE_BETA])
+        if enabled != self.showClientAndServerReticle:
+            self.showClientAndServerReticle = enabled
+            set_linkages(self._customLinkages if enabled else self._originalLinkages)
+        _setServerAim(True if enabled else _nativeServerAim())
+        return enabled
+
+
+def _nativeServerAim():
+    """The player's stored option, or None while it cannot be read. It is never written."""
+    try:
         cache = dependency.instance(ISettingsCache)
-        if cache.isSynced():
-            self.cancelServerAiming()
-            enableServerAiming()
-        elif self._settingsCache is not cache:
-            self.cancelServerAiming()
-            self._settingsCache = cache
-            cache.onSyncCompleted += self.onSettingsSynced
+        if cache is None or not cache.isSynced():
+            return None
+        core = dependency.instance(ISettingsCore)
+        return None if core is None else bool(core.getSetting('useServerAim'))
+    except dependency.DependencyError:
+        return None
 
-    def cancelServerAiming(self):
-        cache = self._settingsCache
-        self._settingsCache = None
-        if cache is not None:
-            cache.onSyncCompleted -= self.onSettingsSynced
 
-    def onSettingsSynced(self):
-        if self._settingsCache is None:
-            return
-        self.cancelServerAiming()
-        if self.active and self.showClientAndServerReticle:
-            enableServerAiming()
+def _setServerAim(enabled, rotator=None):
+    """Switch the server aim data of a running gun rotator, exactly as the native option does."""
+    if enabled is None or BattleReplay.isPlaying():
+        return
+    if rotator is None:
+        rotator = getattr(BigWorld.player(), 'gunRotator', None)
+    # Before its start, the rotator has no arena to ask. new_VehicleGunRotator_start covers that case.
+    if rotator is not None and getattr(rotator, '_VehicleGunRotator__isStarted', False):
+        rotator.showServerMarker = enabled
 
 
 from driftkings.flash.battle.aiming_reticles import CUSTOM_GUN_MARKER_LINKAGES, get_linkages, set_linkages, set_state
@@ -178,120 +203,62 @@ def new_AvatarInputHandler_updateDualAccGunMarker(func, self, gunMarkerInfo, sup
     func(self, gunMarkerInfo, supportMarkersInfo, relaxTime)
 
 
-def enableServerAiming():
-    settingsCore = dependency.instance(ISettingsCore)
-    if settingsCore.getSetting('useServerAim') == 0:
-        settingsCore.isChangesConfirmed = True
-        settingsCore.applySettings({'useServerAim': True})
-        confirmators = settingsCore.applyStorages(True)
-        settingsCore.confirmChanges(confirmators)
-        settingsCore.clearStorages()
+@override(gun_marker_ctrl, 'useServerGunMarker')
+def new_useServerGunMarker(func):
+    # Server aim for this battle only; the player's stored option is neither read as a condition nor written.
+    return reticle.usesServerAim() or func()
 
 
-# Coordena a visibilidade das miras do cliente e do servidor.
-@override(AvatarInputHandler.AvatarInputHandler, 'showClientGunMarkers')
-def new_AvatarInputHandler_showClientGunMarkers(func, self, isShown):
-    if reticle.showClientAndServerReticle is True:
-        self.ctrl.setGunMarkerFlag(isShown, GUN_MARKER_FLAG.CLIENT_MODE_ENABLED)
-        self.ctrl.setGunMarkerFlag(isShown, GUN_MARKER_FLAG.SERVER_MODE_ENABLED)
-    else:
-        func(self, isShown)
+@override(VehicleGunRotator.VehicleGunRotator, 'start')
+def new_VehicleGunRotator_start(func, self):
+    # The native start takes the stored option directly, so ask again after it.
+    result = func(self)
+    if reticle.usesServerAim():
+        _setServerAim(True, self)
+    return result
 
 
-@override(AvatarInputHandler.AvatarInputHandler, 'showServerGunMarker')
-def new_AvatarInputHandler_showServerGunMarker(func, self, isShown):
-    if reticle.showClientAndServerReticle is True:
-        if not BattleReplay.isPlaying():
-            BattleReplay.g_replayCtrl.setUseServerAim(False)
-            self.ctrl.setGunMarkerFlag(isShown, GUN_MARKER_FLAG.SERVER_MODE_ENABLED)
-    else:
-        func(self, isShown)
+@override(VehicleGunRotator.VehicleGunRotator, 'applySettings')
+def new_VehicleGunRotator_applySettings(func, self, diff):
+    # A changed option applies once the server reticle is released.
+    if 'useServerAim' in diff and reticle.usesServerAim():
+        diff = dict((key, value) for key, value in diff.items() if key != 'useServerAim')
+    return func(self, diff)
 
 
-@override(AvatarInputHandler.AvatarInputHandler, '_AvatarInputHandler__onArenaStarted')
-def new_AvatarInputHandler_onArenaStarted(func, self, period, *args):
-    if reticle.showClientAndServerReticle is True:
-        isBattle = period == ARENA_PERIOD.BATTLE
-        self._AvatarInputHandler__isArenaStarted = isBattle
-        self.ctrl.setGunMarkerFlag(isBattle, GUN_MARKER_FLAG.CONTROL_ENABLED)
-        self.showServerGunMarker(isBattle)
-        self.showClientGunMarkers(isBattle)
-    else:
-        func(self, period, *args)
+def _ignoreReplaySize(size):
+    pass
+
+
+@override(_DefaultGunMarkerController, '_replayWriter')
+def new_DefaultGunMarkerController_replayWriter(func, self, replayCtrl):
+    # Both markers share one recorded size. With server aim only the server's belongs in the replay.
+    if (reticle.usesServerAim() and replayCtrl.isServerAim
+            and self._gunMarkerType != GUN_MARKER_TYPE.SERVER):
+        return _ignoreReplaySize
+    return func(self, replayCtrl)
+
+
+@override(_GunControlMode, 'setGunMarkerFlag')
+def new_GunControlMode_setGunMarkerFlag(func, self, positive, bit):
+    # Keep the client view alongside a server marker already enabled by the game.
+    # Never request server data or change the native control/replay flags.
+    if (reticle.showClientAndServerReticle and bit == GUN_MARKER_FLAG.CLIENT_MODE_ENABLED
+            and not positive and not BattleReplay.isPlaying() and GunMarkersSetInfo().isServerMarkerActivated):
+        positive = True
+    return func(self, positive, bit)
 
 
 @override(gm_factory._ControlMarkersFactory, '_getMarkerType')
 def new_ControlMarkersFactory_getMarkerType(func, self):
-    if reticle.showClientAndServerReticle is True:
+    if reticle.showClientAndServerReticle and reticle.canShowBoth(self._markersInfo):
         return GUN_MARKER_TYPE.CLIENT
-    else:
-        return func(self)
+    return func(self)
 
 
-def new_VehicleGunRotator_clientMode_setter(func, self, value):
-    if reticle.showClientAndServerReticle is True:
-        if self.clientMode == value:
-            return
-        self._VehicleGunRotator__clientMode = value
-        if not self._VehicleGunRotator__isStarted:
-            return
-        if self.clientMode:
-            self._VehicleGunRotator__time = BigWorld.time()
-            self.stopTrackingOnServer()
-    else:
-        return func(self, value)
-
-
-override(VehicleGunRotator.VehicleGunRotator, 'clientMode', setter=new_VehicleGunRotator_clientMode_setter)
-
-
-@override(VehicleGunRotator.VehicleGunRotator, 'setShotPosition')
-def new_VehicleGunRotator_setShotPosition(func, self, vehicleID, shotPos, shotVec, dispersionAngle,
-                                          forceValueRefresh=False):
-    if reticle.showClientAndServerReticle is True:
-        if self.clientMode and not self.showServerMarker and not forceValueRefresh:
-            return
-        else:
-            dispersionAngles = self._VehicleGunRotator__dispersionAngles[:]
-            dispersionAngles[0] = dispersionAngle
-            if not self.clientMode and VehicleGunRotator.VehicleGunRotator.USE_LOCK_PREDICTION:
-                lockEnabled = BigWorld.player().inputHandler.getAimingMode(AIMING_MODE.TARGET_LOCK)
-                if lockEnabled:
-                    predictedTargetPos = self.predictLockedTargetShotPoint()
-                    if predictedTargetPos is None:
-                        return
-                    dirToTarget = predictedTargetPos - shotPos
-                    dirToTarget.normalise()
-                    shotDir = Math.Vector3(shotVec)
-                    shotDir.normalise()
-                    if shotDir.dot(dirToTarget) > 0.0:
-                        return
-            gunMarkerInfo = self._VehicleGunRotator__getGunMarkerInfo(
-                shotPos,
-                shotVec,
-                dispersionAngles,
-                self._VehicleGunRotator__gunIndex)
-            supportMarkersInfo = self._VehicleGunRotator__getSupportMarkersInfo()
-            if self.clientMode and self.showServerMarker:
-                self._avatar.inputHandler.updateServerGunMarker(gunMarkerInfo, supportMarkersInfo, SERVER_TICK_LENGTH)
-            return
-    else:
-        func(self, vehicleID, shotPos, shotVec, dispersionAngle, forceValueRefresh)
-    return
-
-
-@override(VehicleGunRotator.VehicleGunRotator, 'updateRotationAndGunMarker')
-def new_VehicleGunRotator_updateRotationAndGunMarker(func, self, shotPoint, timeDiff):
-    func(self, shotPoint, timeDiff)
-    if reticle.showClientAndServerReticle and not self.clientMode:
-        shotPos, shotVec = self.getCurShotPosition()
-        gunMarkerInfo = self._VehicleGunRotator__getGunMarkerInfo(
-            shotPos,
-            shotVec,
-            self._VehicleGunRotator__dispersionAngles,
-            self._VehicleGunRotator__gunIndex)
-        supportMarkersInfo = self._VehicleGunRotator__getSupportMarkersInfo()
-        relaxTime = 0.001
-        if not (BattleReplay.g_replayCtrl.isPlaying and BattleReplay.g_replayCtrl.isUpdateGunOnTimeWarp):
-            relaxTime = self._VehicleGunRotator__ROTATION_TICK_LENGTH
-        self._avatar.inputHandler.updateServerGunMarker(gunMarkerInfo, supportMarkersInfo, relaxTime)
+@override(gm_factory._ControlMarkersFactory, '_hasDualAccuracyMarkers')
+def new_ControlMarkersFactory_hasDualAccuracyMarkers(func, self):
+    # The game drops the second accuracy circle with server aim. Here the client reticle stays on screen.
+    if reticle.usesServerAim() and self._getMarkerType() == GUN_MARKER_TYPE.CLIENT:
+        return self._vehicleInfo.isPlayerVehicle() and self._vehicleInfo.hasDualAccuracy()
+    return func(self)

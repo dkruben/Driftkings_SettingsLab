@@ -71,7 +71,7 @@ class CompilerModeTests(unittest.TestCase):
                 package=dict(release_root='build/releases', debug_root='build/debug'))))
             before = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
             plan = {'python': [], 'assets': [], 'defaults': []}
-            target = dict(name='ct996', identity=dict(realm='CT', build='996'), profile=None, reference_hashes={})
+            target = dict(name='ct996', game_version='2.4.2.0', identity=dict(realm='CT', build='996'), profile=None, reference_hashes={})
             with (patch.object(compiler, 'ROOT', root),
                   patch.object(compiler, 'check_release_identity'),
                   patch.object(compiler, 'version_contract', return_value=version_contract()),

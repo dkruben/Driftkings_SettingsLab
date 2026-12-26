@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "game_version": "2.4.2.2",
+  "realm": "EU",
+  "client_build": "1018",
+  "resource": "gui/gameface/_dist/production/mono/hangar/tooltips/bundle.js",
+  "source_sha256": "9236aee7e83242a2e381688c821fff1daf24079aa40f45786e931f3b49b70c82",
+  "operations": [
+    {
+      "find": "import\"../chunks/global.js\";",
+      "replace": "import{Gt as dkOptional}from\"../chunks/lib.js\";import\"../chunks/global.js\";",
+      "count": 1
+    },
+    {
+      "find": "ie=ae(c(x({tankman:E})))",
+      "replace": "ie=ae(c(x({tankman:E,dkCrewProgression:dkOptional(x({lines:l(f()),kinds:l(f())}))})))",
+      "count": 1
+    },
+    {
+      "find": "(0,me.jsx)(ue,{})]})})})}),ks=",
+      "replace": "(0,me.jsx)(ue,{}),(0,me.jsx)(DkCrewProgression,{})]})})})}),DkCrewProgression=j(function(){const dk=ie().dkCrewProgression;if(!dk||!dk.lines)return null;return(0,me.jsx)(\"div\",{style:{marginTop:\"12rem\",paddingTop:\"10rem\",borderTop:\"1rem solid rgba(255,255,255,.12)\",fontSize:\"14rem\",lineHeight:\"18rem\"},children:dk.lines.map((line,index)=>(0,me.jsx)(\"div\",{style:{color:({xp:\"#00FFFF\",battles:\"#28F09C\",ready:\"#28F09C\",complete:\"#28F09C\",unavailable:\"#8C8C7E\"})[(dk.kinds||[])[index]]||\"#E9E2BF\"},children:line},index))})}),ks=",
+      "count": 1
+    }
+  ],
+  "client_revision": "2683203",
+  "output_sha256": "3334bfed48ec3e59e8d925fc9ec6bdf08ae9f9ea135ce74dd01f7562fa721945"
+}

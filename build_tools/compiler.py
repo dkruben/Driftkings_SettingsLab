@@ -2,6 +2,7 @@
 import argparse
 from contextlib import ExitStack
 import ast
+from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
@@ -16,6 +17,7 @@ import sys
 import time
 import uuid
 import zipfile
+import xml.etree.ElementTree as ET
 
 if __name__ == '__main__':
     sys.dont_write_bytecode = True
@@ -29,7 +31,11 @@ from build_tools.isolated_output import IsolatedOutput, active_output, tool_envi
 from build_tools import publication_state
 from build_tools.package_tools import metadata, normalize_swf_compile_date, sha, validate_swf, verify_package, write_json, zip_entries
 from build_tools.toolchain import KEYS as TOOL_KEYS, discover, reference_snapshot_matches, require_game_root, require_tools
-from build_tools.validate_build_data import apply_patch_set, apply_battleinfo_patch, gameface_patch_for_build, read_gameface_resource, build_plan, source_client, production_profile, input_path, read_json, require
+from build_tools.validate_build_data import (
+    apply_battleinfo_patch, apply_patch_set, build_plan, client_target, gameface_patch_for_build,
+    input_path, locale_coverage, production_profile, production_target, read_gameface_resource, read_json, report_target, require,
+    source_client, target_spec, validate_targets,
+)
 from build_tools.generate_defaults import TARGET as DEFAULT_VALUES, render as render_defaults, assemble as assemble_defaults
 from build_tools.modpack import create as create_modpack
 
@@ -241,7 +247,10 @@ def source_inventory(root, plan, extra_paths=()):
     for folder, suffix in (('build_data', '.json'), ('build_tools', '.py'), ('installer/source', '.cs'),
                            ('flash_source', '.as'), ('flash_source/shared/swc', '.swc')):
         paths.update(p.relative_to(root).as_posix() for p in (root / folder).rglob('*' + suffix)
-                     if p.name != 'toolchain.local.json')
+                     if p.name not in ('toolchain.local.json', 'signing.local.json'))
+    transformer = 'build_tools/native_battleinfo_patch.cjs'
+    if (root / transformer).is_file():
+        paths.add(transformer)
     paths.update(extra_paths)
     return {name: sha(input_path(root, name)) for name in sorted(paths)}
 
@@ -309,6 +318,8 @@ def promote_run(root, run):
     verify_checksums(output)
     require_signed_inventory(output)
     config = read_json(root / 'build_data/build_config.json')
+    if record.get('source_client') or record.get('target'):
+        report_target(config, record)
     canonical = output_path(root, config['package']['release_root'] + '/' + record['channel'] + '/' + record['version'])
     promoted = publish_release(root, output, canonical)
     # The run and the canonical candidate must not diverge: both hold the same complete inventory.
@@ -367,7 +378,7 @@ def verify_distribution(candidate, package, manifest, version):
     require(manifest['file'] == 'driftkings.wotmod' and manifest['sha256'] == sha(package)
             and manifest['size'] == package.stat().st_size, 'Release manifest does not describe the verified WOTMOD')
     game = manifest['gameVersion']
-    member = 'mods/%s/driftkings.wotmod' % game
+    member = distribution_root(game) + 'driftkings.wotmod'
     with zipfile.ZipFile(candidate / ('Driftkings-%s-WoT-%s.zip' % (version, game))) as archive:
         names = set(archive.namelist())
         require({member, 'Driftkings-defaults.zip', 'INSTALL.txt'} <= names, 'Distribution ZIP inventory is incomplete')
@@ -449,14 +460,20 @@ def check_ct_reference(config, tools, identity):
                 'CT reference integrity mismatch: ' + relative)
 
 
-def check_production_reference(config, tools, identity, profile):
+def check_reference_identity(config, tools, identity):
+    require(tools.get('reference_root'), 'Reference snapshot missing; configure --reference-root')
     reference = Path(tools['reference_root']).resolve()
-    pin = config['reference']['production_clients'][identity['realm']]
-    require(reference_snapshot_matches(reference, pin['snapshot']),
+    target = production_target(config, identity)
+    require(reference_snapshot_matches(reference, target['snapshot']),
             'Production reference snapshot mismatch: %s expects %s (reference: %s)'
-            % (identity['realm'], pin['snapshot'], reference.name))
+            % (target['name'], target['snapshot'], reference.name))
     require(source_client(reference / 'sources', config) == identity, 'Production reference identity mismatch')
-    hashes = profile['reference_sha256']
+    return reference
+
+
+def check_production_reference(config, tools, identity, profile):
+    reference = check_reference_identity(config, tools, identity)
+    hashes = profile.get('reference_sha256', {})
     required = {'sources/version.xml', 'sources/paths.xml'}
     reviewed_python = {'sources/res/scripts/client/' + path for path in CT_REFERENCE_FILES}
     require((required | reviewed_python) <= set(hashes), 'Incomplete production source contract')
@@ -485,19 +502,6 @@ def check_reference(root, config, tools, identity):
         return None, {}
     profile = production_profile(root, config, identity)
     return profile, check_production_reference(config, tools, identity, profile)
-
-
-def validate_targets(config):
-    """Each configured target must name a supported realm and the client build pinned for that realm."""
-    game = config['game']
-    reference = config['reference']
-    for name, target in config.get('targets', {}).items():
-        realm, build = target['realm'], target['build']
-        if realm in game['development_realms']:
-            require(build in reference['ct_builds'], 'Target %s has no reviewed CT build' % name)
-        else:
-            require(realm in game['supported_realms'] and reference['production_clients'][realm]['build'] == build,
-                    'Target %s does not match the pinned %s client build' % (name, realm))
 
 
 def resource_pins(config, build):
@@ -533,76 +537,158 @@ def plan_findings(version, source_version, runtime_realms, target):
     return findings
 
 
-def resolve_target(root, config, tools, requested, mode, expect_realm=None):
-    """Select one client identity, then verify its reference and production pins."""
-    targets = config.get('targets', {})
+def resolve_target(root, config, tools, requested, mode, expect_realm=None, *, plan=False):
+    """Match the installed client before selecting any reviewed inputs."""
     validate_targets(config)
-    require(requested is None or requested in targets, 'Unknown build target: %s' % requested)
-    require(mode != 'dev' or requested is not None, '--mode dev requires --target')
-    development_realms = config['game']['development_realms']
-    if requested is not None:
-        require(mode != 'release' or targets[requested]['realm'] not in development_realms,
-                'CT targets cannot be used in release mode')
+    expected = target_spec(config, requested) if requested is not None else None
+    require(mode != 'dev' or expected, '--mode dev requires --target')
     identity = source_client(require_game_root(tools), config)
     realm = identity['realm']
-    if requested is not None:
-        expected = targets[requested]
-        require(all(identity[key] == expected[key] for key in ('realm', 'build')),
-                'Installed client does not match target %s (expected %s #%s, found %s #%s)'
-                % (requested, expected['realm'], expected['build'], realm, identity['build']))
+    target = client_target(config, realm, identity['build'])
+    require(not expected or expected == target,
+            'Installed client does not match target %s (found %s)' % (requested, target['name']))
     require(expect_realm in (None, realm), 'Game installation realm %s differs from --expect-realm %s'
             % (realm, expect_realm))
-    require(mode != 'release' or realm not in development_realms, 'CT targets cannot be used in release mode')
+    if mode == 'release':
+        require(not target['development_only'], '%s targets cannot be used in release mode' %
+                ('CT' if target['profile_key'] is None else target['name']))
+    target.update(identity=identity, profile=None, reference_hashes={}, blockers=[])
+    if target['profile_key'] and target['profile_key'] not in config['reference']['production_profiles']:
+        check_reference_identity(config, tools, identity)
+        missing = ['reviewed reference hashes', 'realm evidence', 'Flash library manifest and SWC',
+                   'native SWF lock', 'Gameface patch manifests']
+        if not locale_coverage(read_json(root / 'build_data/locales.json'), target['game_version']):
+            missing.append('locale coverage for ' + target['game_version'])
+        target['blockers'] = missing
+        require(plan, 'Production resources are not verified for %s: %s'
+                % (target['name'], ', '.join(missing)))
+        return target
     profile, observed = check_reference(root, config, tools, identity)
+    target.update(profile=profile, reference_hashes=observed)
     if profile:
-        production_generators(root, config, profile, identity)
-    name = requested or next((name for name, target in targets.items()
-                              if (target['realm'], target['build']) == (realm, identity['build'])), None)
-    snapshot = None if realm in development_realms else config['reference']['production_clients'][realm]['snapshot']
-    return dict(name=name, identity=identity, profile=profile, reference_hashes=observed, snapshot=snapshot)
+        if 'client_type' in profile:
+            observed_type = ET.parse(Path(tools['game_root']) / 'app_type.xml').findtext('app_type')
+            require((observed_type or '').strip().upper() == profile['client_type'], 'Client type mismatch')
+        pending = profile.get('pending_gameface', [])
+        target['generators'] = production_generators(root, config, profile, identity, diagnostics_only=plan)
+        target['blockers'] = ['Gameface patch manifest: ' + name for name in pending]
+    return target
 
 
-def production_generators(root, config, profile, identity):
+def verify_swc_archive(binary, library):
+    """The outer digest binds all bytes. Also verify the selected internal Flash movie."""
+    try:
+        with zipfile.ZipFile(binary) as archive:
+            names = archive.namelist()
+            require(names.count('library.swf') == names.count('catalog.xml') == 1 and
+                    archive.testzip() is None, 'Invalid SWC contents: ' + binary.name)
+            catalog = ET.fromstring(archive.read('catalog.xml'))
+            require(catalog.tag.split('}')[-1] == 'swc' and
+                    any(node.get('path') == 'library.swf' for node in catalog.iter()),
+                    'Invalid SWC catalog: ' + binary.name)
+            require(hashlib.sha256(archive.read('library.swf')).hexdigest() == library.get('library_swf_sha256'),
+                    'Internal library.swf hash mismatch: ' + binary.name)
+    except (zipfile.BadZipFile, ET.ParseError) as error:
+        raise ValueError('Corrupt SWC: ' + binary.name) from error
+
+
+def production_generators(root, config, profile, identity, *, diagnostics_only=False):
     """Use the normal generators with reviewed inputs for this production build."""
-    generators = config['generators']
-    pinned = profile['generators']
-    fields = {'flash': 'library_manifest', 'vehicle_markers': 'locks',
-              'gameface_patch': 'patch_file', 'native_battleinfo_patch': 'patch_file'}
+    target = production_target(config, identity)
+    game_version = target['game_version']
+    generators = deepcopy(config['generators'])
+    pinned = profile.get('generators', {})
+    fields = {'flash', 'vehicle_markers', 'gameface_patch', 'native_battleinfo_patch'}
     required = {name for name, spec in generators.items() if spec['kind'] in fields}
-    require(set(pinned) == required, 'Incomplete production resource pins')
-    # Shared pins name the realm and build they were reviewed for; the installed client must still
-    # match their bytes (source hash, native movie digest, Flash library digests), checked below.
-    pin = profile['pinned_identity']
-    for name in required:
+    pending = profile.get('pending_gameface', [])
+    require(isinstance(pending, list) and len(pending) == len(set(pending)) and
+            all(name in required and generators[name]['kind'] in ('gameface_patch', 'native_battleinfo_patch')
+                for name in pending), 'Invalid pending Gameface inventory')
+    require(not pending or (diagnostics_only and target['development_only']),
+            'Production resources are not verified for ' + target['name'])
+    for name in pending:
+        del generators[name]
+        required.remove(name)
+    require(required and set(pinned) == required, 'Incomplete production resource pins')
+    pin = profile.get('pinned_identity')
+    require(isinstance(pin, dict) and all(pin.get(k) for k in ('realm', 'build', 'revision', 'snapshot')),
+            'Missing production pin identity')
+    # Only existing reviewed cross-realm aliases can use another client's pins.
+    alias = config['reference']['production_profiles'].get(target['profile_key'], {}).get('alias_of')
+    owner = target if not alias else client_target(config, alias, pin['build'])
+    require(owner['game_version'] == game_version and
+            all(pin.get(k) == owner[k] for k in ('realm', 'build', 'revision', 'snapshot')),
+            'Production profile identity mismatch for ' + target['name'])
+    independent = target['profile_key'] == target['name']
+    verified = set()
+    for name in sorted(required):
         spec = generators[name]
         kind = spec['kind']
         path = pinned[name]
         manifest = read_json(input_path(root, path))
         if kind == 'flash':
-            require(manifest['game_version'] == config['game']['version']
-                    and manifest['source_version'] == pin['snapshot'],
-                    'Production Flash library manifest mismatch')
+            legacy = not independent
+            require(manifest.get('game_version') == game_version and manifest.get('source_version') == pin['snapshot']
+                    and all(manifest.get(k, pin[k] if legacy else None) == pin[k] for k in ('realm', 'build', 'revision'))
+                    and manifest.get('libraries'), 'Production Flash library manifest mismatch')
+            if path in verified:
+                spec['library_manifest'] = path
+                continue
+            if independent:
+                from build_tools.acquire_flash_inputs import AcquisitionError, load_manifest
+                try:
+                    libraries = load_manifest(input_path(root, path))['libraries']
+                except AcquisitionError as error:
+                    raise ValueError(str(error)) from error
+                require(len(libraries) == 8 and len({item['resource'] for item in libraries}) == 8 and
+                        all(item['name'] == target['name'] + '-' + Path(item['resource']).name.lower()
+                            for item in libraries), 'Incomplete or foreign production SWC set')
             for library in manifest['libraries']:
+                require(re.fullmatch(r'[0-9a-fA-F]{64}', library.get('sha256', '')),
+                        'Invalid production Flash library SHA-256')
                 binary = input_path(input_path(root, path).parent, library['name'])
+                require(binary.is_file(), 'Missing production Flash library: ' + library['name'])
                 require(sha(binary).lower() == library['sha256'].lower(), 'Production Flash library hash mismatch')
+                if independent:
+                    verify_swc_archive(binary, library)
+            verified.add(path)
             spec['library_manifest'] = path
         elif kind == 'vehicle_markers':
-            require(manifest['gameVersion'] == config['game']['version']
+            require(manifest['gameVersion'] == game_version
                     and manifest['clientBuild'] == pin['build'] and manifest['realm'] == pin['realm']
                     and manifest['clientRevision'] == pin['revision'],
                     'Production vehicle markers lock mismatch')
+            if independent:
+                require(manifest.get('resource') == 'gui/flash/battleVehicleMarkersApp.swf'
+                        and re.fullmatch(r'gui-part\d+\.pkg', manifest.get('package', ''))
+                        and re.fullmatch(r'[a-f0-9]{64}', manifest.get('sha256', '')),
+                        'Invalid production vehicle markers resource')
             spec['locks'] = {identity['build']: path}
             spec['lock_pins'] = {identity['build']: pin['build']}
         else:
-            require(manifest['game_version'] == config['game']['version']
+            require(manifest['game_version'] == game_version
                     and manifest['client_build'] == pin['build'] and manifest['realm'] == pin['realm']
+                    and manifest.get('client_revision', None if independent else pin['revision']) == pin['revision']
                     and manifest['resource'] == spec['resource'], 'Production Gameface patch target mismatch: ' + name)
+            require(all(re.fullmatch(r'[0-9a-f]{64}', manifest.get(k, '')) for k in ('source_sha256', 'output_sha256')),
+                    'Invalid Gameface hashes: ' + name)
             spec.pop('patch_files', None)
             spec['patch_file'] = path
+    if independent:
+        hashes = profile.get('manifest_sha256', {})
+        require(set(hashes) == set(pinned.values()) and
+                all(sha(input_path(root, path)) == digest for path, digest in hashes.items()),
+                'Production manifest hash mismatch')
     return generators
 
 
-def python_overrides(root, config, release, version, components):
+def development_package(target, mode):
+    # Independent production targets still need isolated updater behaviour in dev/debug.
+    return target.get('development_only', False) or (
+        mode != 'release' and target.get('profile_key') is not None and target['profile_key'] == target['name'])
+
+
+def python_overrides(root, config, release, version, components, development_only=False):
     """Generated sources compiled in place of their checked-in counterparts."""
     python_spec = config['python']
     runtime_relative = Path(release['version_source']).relative_to(python_spec['source_root']).as_posix()
@@ -611,6 +697,8 @@ def python_overrides(root, config, release, version, components):
     overrides = {runtime_target: override_version((root / release['version_source']).read_text(encoding='utf-8'),
                                                   version),
                  component_target: '# Generated from enabled build manifests.\nCOMPONENTS = %r\n' % (tuple(components),)}
+    if development_only:
+        overrides[runtime_target] += '\nDEVELOPMENT_ONLY = True\n'
     defaults_relative = Path(DEFAULT_VALUES).relative_to(python_spec['source_root']).with_suffix('.pyc').as_posix()
     overrides[python_spec['archive_root'] + '/' + defaults_relative] = render_defaults(root)
     return overrides
@@ -636,22 +724,27 @@ def read_changelog(release, path):
     return changelog
 
 
+def distribution_root(game_version):
+    return 'mods/' + game_version + '/'
+
+
 def write_distribution(root, config, plan, candidate, package, version, channel):
     """Write the defaults archive, dependency copies and manual-installation ZIP; return the defaults."""
-    game_version = config['game']['version']
+    # Legacy standalone callers pass an unversioned plan. The compiler always supplies the resolved version.
+    game_version = plan['game_version'] if 'game_version' in plan else config['game']['version']
     defaults = {item['target']: (root / item['source']).read_bytes() for item in plan['defaults']}
     # The defaults archive is required inside the distribution (the updater inventory reads it there); it is not
     # a standalone release asset, so it is built in memory and never written beside the candidate.
     buffer = io.BytesIO()
     zip_entries(buffer, defaults, zipfile.ZIP_DEFLATED)
-    distribution = {'mods/' + game_version + '/driftkings.wotmod': package.read_bytes(),
+    distribution = {distribution_root(game_version) + 'driftkings.wotmod': package.read_bytes(),
                     'Driftkings-defaults.zip': buffer.getvalue()}
     for name in plan['dependencies']:
         path = root / name
         target = candidate / 'dependencies' / path.name
         target.parent.mkdir(exist_ok=True)
         shutil.copyfile(path, target)
-        distribution['mods/' + game_version + '/' + path.name] = path.read_bytes()
+        distribution[distribution_root(game_version) + path.name] = path.read_bytes()
     instructions = ('Driftkings %s (%s), World of Tanks %s\n\n'
                     'Extract the mods directory into the game directory.\n'
                     'First installation: extract the Driftkings-defaults.zip inside this archive only when no Driftkings settings exist.\n'
@@ -699,17 +792,38 @@ def _build(args, stack):
     validate_isolated_args(args, channel)
     development = args.mode != 'release'
     tools = discover(root, vars(args))
-    target = resolve_target(root, config, tools, args.target, args.mode, args.expect_realm)
+    target = resolve_target(root, config, tools, args.target, args.mode, args.expect_realm, plan=args.plan)
     identity, profile = target['identity'], target['profile']
-    realm = identity['realm']
-    game_version = config['game']['version'] if profile else config['reference']['ct_game_version']
+    realm, game_version = identity['realm'], target['game_version']
+    if target.get('blockers'):
+        # Validate available inputs without ever returning a buildable plan for a partial profile.
+        require(args.plan, 'Missing production inputs for ' + target['name'])
+        pins = {}
+        if profile:
+            build_plan(root, check_component_list=False, check_defaults=False, production=target,
+                       game_root=tools['game_root'], check_game=True, diagnostics_only=True)
+            pins = resource_pins(target, identity['build'])
+        print(json.dumps(dict(mode=args.mode, target=target['name'], version=version, source_version=source_version,
+                              read_only=True, status='BLOCKED', buildable=False, gameVersion=game_version,
+                              source_client=identity, reference_snapshot=target['snapshot'], overrides=target['overrides'],
+                              game_root=tools['game_root'], reference_root=tools['reference_root'],
+                              distribution_root=distribution_root(game_version), profile_key=target['profile_key'],
+                              pins=pins, reference_hashes=target['reference_hashes'],
+                              blockers=target['blockers']), indent=2))
+        raise ValueError('Plan blocked for %s: %s' % (target['name'], ', '.join(target['blockers'])))
+    if profile:
+        config = dict(config, generators=target['generators'])
     runtime_realms = sorted(profile['realm_evidence']) if profile else [realm]
-    plan = build_plan(root, check_component_list=False, game_root=tools['game_root'], check_defaults=False)
+    independent = bool(profile and target.get('profile_key') == target['name'])
+    plan = build_plan(root, check_component_list=False, game_root=tools['game_root'], check_defaults=False,
+                      production=target if profile else None, check_game=independent)
+    plan['game_version'] = game_version
     # Only frozen release candidates have a canonical location; development output stays in its run.
     canonical = None if development else output_path(root, config['package']['release_root'] + '/' + channel + '/' + version)
     if args.plan:
         preview = dict(mode=args.mode, target=target['name'], version=version, source_version=source_version,
-                       channel=channel, read_only=True, tools=tools,
+                       channel=channel, read_only=True, tools=tools, gameVersion=game_version,
+                       distribution_root=distribution_root(game_version),
                        output=str(canonical) if canonical else 'build/runs/<run-id>/output',
                        game_root=tools.get('game_root'), reference_root=tools.get('reference_root'),
                        source_client=identity, runtime_realms=runtime_realms,
@@ -717,6 +831,12 @@ def _build(args, stack):
                        python=len(plan['python']), assets=len(plan['assets']), defaults=len(plan['defaults']),
                        reference_hashes=target['reference_hashes'],
                        findings=plan_findings(version, source_version, runtime_realms, target))
+        if independent:
+            # Only report readiness after checking tools, real resources and the complete inventory.
+            require_tools(tools)
+            require(set(preview['pins']) == set(profile['generators']), 'Incomplete generator selection')
+            preview.update(buildable=not target['blockers'], blockers=target['blockers'],
+                           overrides=target['overrides'], development_only=development_package(target, args.mode))
         print(json.dumps(preview, indent=2))
         return canonical
     require_tools(tools)
@@ -738,6 +858,9 @@ def _build(args, stack):
     report = dict(schema=1, status='running', run_id=stamp, mode=args.mode, version=version,
                   source_version=source_version, channel=channel, publishable=False,
                   gameVersion=game_version, target=target['name'], realm=realm,
+                  development_only=development_package(target, args.mode), overrides=target.get('overrides'),
+                  resource_pins=resource_pins(config, identity['build']),
+                  reference_snapshot=target.get('snapshot'),
                   source_client=identity, runtime_realms=runtime_realms,
                   reference_hashes=target['reference_hashes'], tools=tools, git=build_git,
                   workspace=str(work), output=str(out), evidence=str(record), logs=str(logs),
@@ -748,7 +871,7 @@ def _build(args, stack):
         inventory = source_inventory(root, plan, production_inputs)
         report['inputs'] = inventory
         components = sorted(c['entrypoint'] for c in plan['components'] if c['enabled'] and c['kind'] == 'feature')
-        overrides = python_overrides(root, config, release, version, components)
+        overrides = python_overrides(root, config, release, version, components, report['development_only'])
         scope.phase, scope.component = 'compile', 'python27'
         compiled = work / 'compiled'
         print('Compiling Python 2.7: %d modules (%s, %s)' % (len(plan['python']), version, channel), flush=True)
@@ -770,12 +893,12 @@ def _build(args, stack):
         release_manifest = None
         if not development:
             # Distribution artifacts exist only for release builds; WOTMOD verification never reads them.
-            release_manifest = dict(schema=1, version=version, channel=channel, gameVersion=config['game']['version'],
+            release_manifest = dict(schema=1, version=version, channel=channel, gameVersion=game_version,
                                     file='driftkings.wotmod', size=package.stat().st_size, sha256=sha(package),
                                     download='https://github.com/%s/releases/download/v%s/driftkings.wotmod' % (release['repository'], version),
                                     changelog=read_changelog(release, args.changelog))
             defaults = write_distribution(root, config, plan, out, package, version, channel)
-            modpack = create_modpack(out, version, channel, config['game']['version'], defaults)
+            modpack = create_modpack(out, version, channel, game_version, defaults)
             write_json(out / 'modpack.json', modpack)
             release_manifest.update(schema=2, modpack=modpack)
             write_json(out / 'release.json', release_manifest)

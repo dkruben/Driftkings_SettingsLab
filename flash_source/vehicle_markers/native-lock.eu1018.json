@@ -1,0 +1,9 @@
+{
+  "gameVersion": "2.4.2.2",
+  "realm": "EU",
+  "clientBuild": "1018",
+  "clientRevision": "2683203",
+  "package": "gui-part2.pkg",
+  "resource": "gui/flash/battleVehicleMarkersApp.swf",
+  "sha256": "c0e2cfc27968c460a7e550f16a30ba4632b2538c564c64089500d0520ff066f1"
+}

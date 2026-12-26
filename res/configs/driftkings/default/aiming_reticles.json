@@ -4,8 +4,11 @@
   "percentCorrection": 100,
   "serverReticleAimingCircleOpacity": 50,
   "serverReticleAimingCircleShape": 0,
+  "serverReticleColor": "#35E0F2",
   "serverReticleGunMarkerOpacity": 50,
   "serverReticleGunMarkerShape": 0,
+  "serverReticleSize": 120,
+  "serverReticleStyle": 0,
   "showClientAndServerReticle": false,
   "showClientAndServerReticleBeta": false,
   "showServerSpgStrategicReticle": false

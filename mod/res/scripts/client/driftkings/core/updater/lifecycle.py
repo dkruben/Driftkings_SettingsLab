@@ -13,6 +13,10 @@ class LifecycleMixin(object):
         if self.active:
             return
         if self._runtime_transport:
+            import driftkings
+            if getattr(driftkings, 'DEVELOPMENT_ONLY', False):
+                LOG.info('Production updates are disabled for this development target')
+                return
             from realm import CURRENT_REALM
             if CURRENT_REALM == 'CT':
                 LOG.info('Production updates are disabled on Common Test')

@@ -13,8 +13,8 @@
 
 | | |
 | --- | --- |
-| **Latest published release** | **Driftkings 0.1.9** for World of Tanks **2.4.2.1** |
-| **Next release** | **Driftkings 0.1.10** for World of Tanks **2.4.2.1**, pending owner review. |
+| **Latest published release** | **[Driftkings 0.1.10](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.10)** for World of Tanks **2.4.2.1** |
+| **Next release** | **0.1.11 Stable** in preparation for WoT **EU 2.4.2.2 #1018**. [Validation plan](docs/releases/0.1.11-readiness.md). |
 | Release page | [github.com/dkruben/Driftkings_SettingsLab/releases](https://github.com/dkruben/Driftkings_SettingsLab/releases) |
 | Community | [Discord](https://discord.gg/k2Stjv5fS5) |
 
@@ -37,8 +37,10 @@ Driftkings is a standalone package: it needs no other mod and includes its own i
 
 | Area | Status |
 | --- | --- |
+| Planned 0.1.11 | EU SD 2.4.2.2 #1018 only. Signed package and gameplay acceptance pending. |
+| Game version (0.1.10) | [World of Tanks 2.4.2.1](docs/releases/0.1.10-validation.md) |
 | Game version (0.1.9) | World of Tanks **2.4.2.1** |
-| Game version (0.1.8, latest published) | World of Tanks **2.4.2.0** |
+| Game version (0.1.8, historical) | World of Tanks **2.4.2.0** |
 | Production regions for 0.1.9 | **EU, NA, ASIA and CN**, subject to the verification status below |
 | Other regions | Not supported |
 
@@ -104,6 +106,13 @@ Anonymous usage statistics are **off by default**. When you turn them on, the mo
 ## Languages
 
 In-game text is available in 18 languages: Chinese (Simplified and Traditional), Czech, German, English, Spanish, French, Hungarian, Italian, Japanese, Korean, Polish, Portuguese, Russian, Thai, Turkish, Ukrainian and Vietnamese. English is the fallback. Translation corrections are welcome on [Discord](https://discord.gg/k2Stjv5fS5).
+
+## Planned changes in 0.1.11
+
+- Updated native Gameface, Scaleform and vehicle marker integration for World of Tanks EU 2.4.2.2 build 1018.
+- Added simultaneous client and server reticles with six custom styles while preserving the native server aim preference.
+- Updated the vehicle carousel, crew progression tooltips and BattleInfo integration for the EU client.
+- Fixed unsupported disabled-state selectors in the hangar settings launcher.
 
 ## What's new in 0.1.10
 

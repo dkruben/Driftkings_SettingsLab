@@ -1,12 +1,15 @@
 # Security policy
 
-The planned stable is `0.1.8` for WoT `2.4.2.0`, following `0.1.7`. Include the exact package SHA-256 and realm when reporting an issue with a candidate.
+The latest stable is `0.1.10`. Version `0.1.11` is in preparation for WoT EU `2.4.2.2` build 1018. Include the exact package SHA-256 and realm when reporting an issue with a candidate.
 
 ## Supported versions
 
 | Version | Channel | Supported |
 | --- | --- | --- |
-| 0.1.8 | Stable in preparation | Not published |
+| 0.1.11 | Stable in preparation | Not published |
+| 0.1.10 | Stable | Latest published release |
+| 0.1.9 | Stable | Historical release |
+| 0.1.8 | Stable | Historical release |
 | 0.1.8-beta.24 | Development candidate | Not published |
 | 0.1.7-beta.2 | Beta in development | Not published |
 | 0.1.7 | Stable | Yes |

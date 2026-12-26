@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "0.1.10",
+  "version": "0.1.11",
   "channel": "stable",
   "version_source": "mod/res/scripts/client/driftkings/__init__.py",
   "repository": "dkruben/Driftkings_SettingsLab",
@@ -8,9 +8,9 @@
   "title": "driftkings",
   "author": "driftkings",
   "changelog": [
-    "Corrected local WNX to use spotting and tracking assistance only. General stun statistics remain available.",
-    "Cached WNX recalculates when the assistance policy changes, and existing expected-value caches remain usable.",
-    "Simplified WNX in the Tomato.gg palette to nine bands and reduced repeated colour data while preserving other statistical colours.",
-    "Preserved WN8 calculations and existing configurations."
+    "Updated native Gameface, Scaleform and vehicle marker integration for World of Tanks EU 2.4.2.2 build 1018.",
+    "Added simultaneous client and server reticles with six custom styles while preserving the native server aim preference.",
+    "Updated the vehicle carousel, crew progression tooltips and BattleInfo integration for the EU client.",
+    "Fixed unsupported disabled-state selectors in the hangar settings launcher."
   ]
 }

@@ -62,6 +62,8 @@ css.split('}').filter(function (part) { return part.trim(); }).forEach(function 
     assert(/^\s*\.driftkings-launcher/.test(part));
 });
 assert(css.indexOf(':hover') >= 0 && css.indexOf(':active') >= 0 && css.indexOf('rem') >= 0);
-assert(css.indexOf(':disabled') >= 0 && css.indexOf('grayscale(1)') >= 0);
+assert.strictEqual(css.indexOf(':disabled'), -1);
+assert.strictEqual(css.split('.driftkings-launcher[disabled]').length - 1, 2);
+assert(css.indexOf('grayscale(1)') >= 0);
 assert(css.indexOf('width: 40rem; height: 32rem; margin: 0 6rem; padding: 4rem;') >= 0);
 console.log('Footer launcher: ownership, click, anchor replacement, model changes, recreation and cleanup passed');

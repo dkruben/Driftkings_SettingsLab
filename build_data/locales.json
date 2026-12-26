@@ -22,6 +22,7 @@
   ],
   "source": "Wargaming World of Tanks regional portal language selectors (EU, NA, ASIA)",
   "game_version": "2.4.2.1",
+  "compatible_game_versions": ["2.4.2.2"],
   "translation_method": "Existing localized text preserved. Missing entries and English prose completed with machine translation from the English catalog (now en.yml). Formatting macros, markup, paths and colors protected; native-speaker terminology review pending. English fallback retained.",
   "regions": {
     "EU": [
@@ -75,8 +76,8 @@
     "https://worldoftanks.asia/th/content/guide/clans/global-map/"
   ],
   "coverage": {
-    "component_keys": 964,
-    "panel_keys": 167,
+    "component_keys": 1509,
+    "panel_keys": 237,
     "complete_key_coverage": [
       "cs",
       "de",

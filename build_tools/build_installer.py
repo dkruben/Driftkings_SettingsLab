@@ -282,9 +282,7 @@ def prepare_payload(root, artifacts, output, setup_output=None):
             'Invalid installer build artifacts')
     inventory = verify_modpack(artifacts, manifest, read_json(artifacts / 'modpack.json'))
     config = read_json(root / 'build_data/build_config.json')
-    require(manifest['gameVersion'] == config['game']['version'],
-            'Installer artifacts target another client')
-    realms = production_realms(root, config, report)
+    realms = production_realms(root, config, report, manifest['gameVersion'])
     # Choices must correspond to the actual defaults already present in this build.
     defaults = root / config['defaults']['source_root']
     for path in defaults.rglob('*.json'):
