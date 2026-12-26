@@ -4,6 +4,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/dkruben/Driftkings_SettingsLab?label=Latest%20release)](https://github.com/dkruben/Driftkings_SettingsLab/releases/latest)
 [![World of Tanks 2.4.2.1](https://img.shields.io/badge/World_of_Tanks-2.4.2.1-red)](https://worldoftanks.eu/)
+[![EU 2.4.2.2 candidate](https://img.shields.io/badge/EU_2.4.2.2-0.1.11_candidate-orange)](docs/releases/0.1.11-readiness.md)
 [![Discord](https://img.shields.io/badge/Discord-Community-5865F2)](https://discord.gg/k2Stjv5fS5)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-green)](licence)
 
@@ -14,11 +15,13 @@
 | | |
 | --- | --- |
 | **Latest published release** | **[Driftkings 0.1.10](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.10)** for World of Tanks **2.4.2.1** |
-| **Next release** | **0.1.11 Stable** in preparation for WoT **EU 2.4.2.2 #1018**. [Validation plan](docs/releases/0.1.11-readiness.md). |
+| **Signed candidate** | **0.1.11 Stable** for WoT **EU SD 2.4.2.2 #1018** has been signed. Automated checks and the isolated update from 0.1.10 passed. The owner waived further EU gameplay testing for this candidate. [Validation record](docs/releases/0.1.11-validation.md). Protected approval and publication are pending. |
 | Release page | [github.com/dkruben/Driftkings_SettingsLab/releases](https://github.com/dkruben/Driftkings_SettingsLab/releases) |
 | Community | [Discord](https://discord.gg/k2Stjv5fS5) |
 
-Download every file from the same release. Keep the `SHA256SUMS.txt` file to verify your downloads.
+**Playing EU 2.4.2.2?** Wait for [0.1.11 to appear on the releases page](https://github.com/dkruben/Driftkings_SettingsLab/releases). The 0.1.10 download targets 2.4.2.1.
+
+Choose the installer or the manual ZIP for your game version. Get all required files from the same release. Keep the `SHA256SUMS.txt` file to verify your downloads.
 
 ## What it offers
 
@@ -37,7 +40,7 @@ Driftkings is a standalone package: it needs no other mod and includes its own i
 
 | Area | Status |
 | --- | --- |
-| Planned 0.1.11 | EU SD 2.4.2.2 #1018 only. Signed package and gameplay acceptance pending. |
+| 0.1.11 candidate | EU SD 2.4.2.2 #1018 only. The owner accepted the remaining risk without an in-game test of this signed package. NA, ASIA and CN are outside the scope of 0.1.11. |
 | Game version (0.1.10) | [World of Tanks 2.4.2.1](docs/releases/0.1.10-validation.md) |
 | Game version (0.1.9) | World of Tanks **2.4.2.1** |
 | Game version (0.1.8, historical) | World of Tanks **2.4.2.0** |
@@ -57,7 +60,7 @@ A matching game version alone does not guarantee that a region is validated for 
 
 ## Installation
 
-Close World of Tanks before you install or update.
+Close World of Tanks before you install or update. Check your client version against the release notes. Do not move an older WOTMOD into a newer game version folder.
 
 ### Option 1 – Windows installer (recommended)
 
@@ -107,10 +110,10 @@ Anonymous usage statistics are **off by default**. When you turn them on, the mo
 
 In-game text is available in 18 languages: Chinese (Simplified and Traditional), Czech, German, English, Spanish, French, Hungarian, Italian, Japanese, Korean, Polish, Portuguese, Russian, Thai, Turkish, Ukrainian and Vietnamese. English is the fallback. Translation corrections are welcome on [Discord](https://discord.gg/k2Stjv5fS5).
 
-## Planned changes in 0.1.11
+## Changes in the 0.1.11 candidate
 
 - Updated native Gameface, Scaleform and vehicle marker integration for World of Tanks EU 2.4.2.2 build 1018.
-- Added simultaneous client and server reticles with six custom styles while preserving the native server aim preference.
+- Display client and server reticles together while keeping your native server aim preference. Choose from six styles — Chevron, Arc, Needle, Diamond, Corners and Dash.
 - Updated the vehicle carousel, crew progression tooltips and BattleInfo integration for the EU client.
 - Fixed unsupported disabled-state selectors in the hangar settings launcher.
 
