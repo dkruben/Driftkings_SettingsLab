@@ -52,7 +52,15 @@ Thumbs.db
 .vscode/
 *.swp
 *.swo
-.claude
+
+# Private local AI instructions
+/AGENTS.md
+/CLAUDE.md
+/CLAUDE_AGENTS.md
+
+# Local AI workspaces
+/.claude/
+/.codex/
 
 # PyCharm specific
 *.iws

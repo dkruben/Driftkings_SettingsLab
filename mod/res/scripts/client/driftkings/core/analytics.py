@@ -72,7 +72,9 @@ def default_environment():
     result = {}
     try:
         from realm import CURRENT_REALM
-        result['realm'] = str(CURRENT_REALM)
+
+        from driftkings.regions import canonical_realm
+        result['realm'] = canonical_realm(CURRENT_REALM)
     except Exception:
         # Optional metadata: events are still valid without the realm.
         LOG.debug('Realm unavailable for analytics', exc_info=True)

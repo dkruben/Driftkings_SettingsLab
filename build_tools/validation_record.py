@@ -18,14 +18,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from build_tools.compiler import override_version, version_contract
-from build_tools.validate_build_data import read_json, require, target_spec
+from build_tools.validate_build_data import PRODUCTION_REGIONS, read_json, require, target_spec
 
 RECORD_FOLDER = 'docs/releases'
 MARKER = '<!-- dk-validation-record: 1 -->'
 PRODUCTION_MARKER = '<!-- dk-validation-record: 2 -->'
 MAX_RECORD = 256 * 1024
 REGIONS = ('EU', 'NA', 'ASIA')
-PRODUCTION_REGIONS = REGIONS + ('CN',)
 PASS, FAIL, NOT_TESTED, NOT_APPLICABLE = 'PASS', 'FAIL', 'NOT TESTED', 'NOT APPLICABLE'
 RESULTS = (PASS, FAIL, NOT_TESTED, NOT_APPLICABLE)
 VALIDATED, NOT_VALIDATED = 'VALIDATED', 'NOT VALIDATED'

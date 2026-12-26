@@ -21,6 +21,9 @@ class PlayerRatingsTests(RuntimeTest):
         self.assertIsNone(events.userRegion(1500000000))
         self.assertIsNone(events.userRegion(2500000000))
         self.assertIsNone(events.request(None, 'wot/account/info', account_id='1'))
+        self.api['CURRENT_REALM'] = ' cn '
+        for region in ('eu', 'com', 'asia'):
+            self.assertIsNone(events.request(region, 'wot/account/info', account_id='1'))
 
     def test_marker_consumer_uses_stats_even_with_roster_hidden_but_respects_stats_switch(self):
         self.api['GLOBAL'] = module(ENABLED='enabled')

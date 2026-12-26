@@ -39,6 +39,18 @@ class DiscoveryContractTests(unittest.TestCase):
         self.assertIn("ExpandConstant('{param:DIR|}') = ''", self.code)
         self.assertIn('CompareText(Installations[I], Root) = 0', self.code)
 
+    def test_only_structural_identity_is_used_and_unknown_regions_fail_closed(self):
+        reader = self.code.split('function ReadClient', 1)[1].split('function ExplicitDestination', 1)[0]
+        self.assertIn("Doc.setProperty('ProhibitDTD', True)", reader)
+        self.assertIn("Doc.resolveExternals := False", reader)
+        self.assertIn("Doc.selectNodes('/version.xml/meta/realm')", reader)
+        self.assertEqual(reader.count("if Nodes.length <> 1 then Exit"), 2)
+        self.assertIn("Pos('|', Realm)", reader)
+        self.assertNotIn('localization', reader.lower())
+        for code in ('RU', 'LESTA', 'PT_RU', 'SEA', 'OTHER', 'CT'):
+            with self.assertRaises(ValueError):
+                supported_realms({'game': {'supported_realms': ['EU', code]}})
+
     def test_uninstall_registration_is_unique_per_validated_game_root(self):
         self.assertIn('AppId={code:InstallationId}', self.setup)
         self.assertIn('UsePreviousAppDir=no', self.setup)

@@ -17,9 +17,15 @@ class LifecycleMixin(object):
             if getattr(driftkings, 'DEVELOPMENT_ONLY', False):
                 LOG.info('Production updates are disabled for this development target')
                 return
-            from realm import CURRENT_REALM
-            if CURRENT_REALM == 'CT':
-                LOG.info('Production updates are disabled on Common Test')
+            from driftkings.regions import accepts
+            try:
+                from helpers import getClientVersion
+                from realm import CURRENT_REALM
+                if not accepts(driftkings, CURRENT_REALM, getClientVersion(), updates=True):
+                    LOG.info('Production updates disabled for this client')
+                    return
+            except Exception:
+                LOG.info('Client identity unavailable. Production updates disabled')
                 return
         if self.api is None:
             from driftkings.settings.panel import settings

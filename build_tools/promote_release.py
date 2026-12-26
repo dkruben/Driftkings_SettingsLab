@@ -46,7 +46,7 @@ from build_tools.publish_release import (create_release, github_json, prepare, r
 from build_tools.publication_state import eligible_for_signing
 from build_tools.sign_release import INVENTORY_SIGNATURE, LOCAL_REPORT_FIELDS, sign_folder
 from build_tools.update_release import tag_commit
-from build_tools.validate_build_data import read_json, report_target, require, target_spec
+from build_tools.validate_build_data import production_realms, read_json, report_target, require, target_spec
 from build_tools.validation_record import MAX_RECORD, RECORD_FOLDER, evaluate, stable_target
 
 STABLE_BRANCH = 'main'
@@ -1092,7 +1092,10 @@ def require_target_identity(report, target):
     if 'source_client' in report:
         require(all(report['source_client'].get(k) == expected[k] for k in ('realm', 'build', 'revision')),
                 'The build was made for another client than ' + target)
-        report_target(config, report)
+        if expected['profile_key'] == target or 'evidence_realms' in report:
+            production_realms(ROOT, config, report, expected['game_version'])
+        else:
+            report_target(config, report)
 
 
 def main():

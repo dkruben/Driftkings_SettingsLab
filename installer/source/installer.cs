@@ -156,6 +156,30 @@ internal static partial class Installer
         return value;
     }
 
+    // The launcher can change the installation while the helper waits for the game to exit.
+    // Re-read the destination identity immediately before either type of replacement.
+    static void CheckDestination(string root, string gameVersion)
+    {
+        string path = Path.Combine(root, "version.xml");
+        Safe(path, true);
+        var document = new XmlDocument { XmlResolver = null };
+        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit,
+                                               XmlResolver = null, MaxCharactersInDocument = 1048576 };
+        using (var stream = File.OpenRead(path))
+        using (var reader = XmlReader.Create(stream, settings)) document.Load(reader);
+        var regions = document.SelectNodes("/version.xml/meta/realm");
+        var versions = document.SelectNodes("/version.xml/version");
+        Require(regions.Count == 1 && versions.Count == 1, "Missing or ambiguous client identity");
+        string realm = regions[0].InnerText.Trim().ToUpperInvariant();
+        if (realm == "SEA") realm = "ASIA";
+        using (var data = Assembly.GetExecutingAssembly().GetManifestResourceStream("Driftkings.ProductionRealms"))
+        using (var policy = new StreamReader(data, Encoding.ASCII))
+            Require(realm.Length > 0 && Array.IndexOf(policy.ReadToEnd().Split('|'), realm) >= 0,
+                    "Unsupported client region");
+        Require(Regex.IsMatch(versions[0].InnerText.Trim(), @"\Av\." + Regex.Escape(gameVersion) + @" #[0-9]+\z"),
+                "Client version changed");
+    }
+
     static void NoGame()
     {
         // Includes a WGC restart or another WoT instance: defer rather than race it.
@@ -337,6 +361,7 @@ internal static partial class Installer
                     if (File.Exists(cancel)) { Result("cancelled", null); return 3; }
                     restart = RestartRequested(pid);
                     using (var input = File.OpenRead(ticketPath)) Require(Hash(input) == ticketHash, "Ticket changed during wait");
+                    CheckDestination(root, (string)ticket["gameVersion"]);
                     outcome = (int)ticket["schema"] == 2 ? ApplyModpack(root, ticket, ready) : Apply(root, ticket, ready);
                 }
                 // Publish/flush final result and release transaction handles first.

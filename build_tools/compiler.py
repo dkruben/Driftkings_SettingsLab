@@ -32,7 +32,7 @@ from build_tools import publication_state
 from build_tools.package_tools import metadata, normalize_swf_compile_date, sha, validate_swf, verify_package, write_json, zip_entries
 from build_tools.toolchain import KEYS as TOOL_KEYS, discover, reference_snapshot_matches, require_game_root, require_tools
 from build_tools.validate_build_data import (
-    apply_battleinfo_patch, apply_patch_set, build_plan, client_target, gameface_patch_for_build,
+    apply_battleinfo_patch, apply_patch_set, build_plan, client_target, distribution_realms, gameface_patch_for_build,
     input_path, locale_coverage, production_profile, production_target, read_gameface_resource, read_json, report_target, require,
     source_client, target_spec, validate_targets,
 )
@@ -214,6 +214,10 @@ def generate(root, config, plan, tools, work, logs, epoch, identity):
             if deterministic_csharp:
                 command.append('/deterministic')
             command += ['/reference:' + reference for reference in spec['references']]
+            if name == 'updater_helper':
+                policy = work / 'generated' / 'production-realms.txt'
+                policy.write_text('|'.join(plan['update_realms']), encoding='ascii')
+                command.append('/resource:' + str(policy) + ',Driftkings.ProductionRealms')
             command.append(str(input_path(root, spec['source'])))
             command += [str(input_path(root, source)) for source in spec.get('additional_sources', [])]
             run_tool(command, logs / (name + '.log'))
@@ -533,7 +537,7 @@ def plan_findings(version, source_version, runtime_realms, target):
     else:
         findings.append('development reference verified: CT contract, no production pins')
     if len(runtime_realms) > 1:
-        findings.append('shared production resource profile for runtime realms: %s' % ', '.join(runtime_realms))
+        findings.append('distribution policy (not regional test results): %s' % ', '.join(runtime_realms))
     return findings
 
 
@@ -683,12 +687,10 @@ def production_generators(root, config, profile, identity, *, diagnostics_only=F
 
 
 def development_package(target, mode):
-    # Independent production targets still need isolated updater behaviour in dev/debug.
-    return target.get('development_only', False) or (
-        mode != 'release' and target.get('profile_key') is not None and target['profile_key'] == target['name'])
+    return mode != 'release' or target.get('development_only', False)
 
 
-def python_overrides(root, config, release, version, components, development_only=False):
+def python_overrides(root, config, release, version, components, development_only=False, runtime_realms=None, game_version=None):
     """Generated sources compiled in place of their checked-in counterparts."""
     python_spec = config['python']
     runtime_relative = Path(release['version_source']).relative_to(python_spec['source_root']).as_posix()
@@ -697,6 +699,8 @@ def python_overrides(root, config, release, version, components, development_onl
     overrides = {runtime_target: override_version((root / release['version_source']).read_text(encoding='utf-8'),
                                                   version),
                  component_target: '# Generated from enabled build manifests.\nCOMPONENTS = %r\n' % (tuple(components),)}
+    if runtime_realms is not None:
+        overrides[runtime_target] += '\nRUNTIME_REALMS = %r\nGAME_VERSION = %r\n' % (tuple(runtime_realms), game_version)
     if development_only:
         overrides[runtime_target] += '\nDEVELOPMENT_ONLY = True\n'
     defaults_relative = Path(DEFAULT_VALUES).relative_to(python_spec['source_root']).with_suffix('.pyc').as_posix()
@@ -813,11 +817,13 @@ def _build(args, stack):
         raise ValueError('Plan blocked for %s: %s' % (target['name'], ', '.join(target['blockers'])))
     if profile:
         config = dict(config, generators=target['generators'])
-    runtime_realms = sorted(profile['realm_evidence']) if profile else [realm]
+    runtime_realms = distribution_realms(config, profile) if profile else [realm]
+    evidence_realms = sorted(profile['realm_evidence']) if profile else []
     independent = bool(profile and target.get('profile_key') == target['name'])
     plan = build_plan(root, check_component_list=False, game_root=tools['game_root'], check_defaults=False,
                       production=target if profile else None, check_game=independent)
     plan['game_version'] = game_version
+    plan['update_realms'] = [] if development_package(target, args.mode) else runtime_realms
     # Only frozen release candidates have a canonical location; development output stays in its run.
     canonical = None if development else output_path(root, config['package']['release_root'] + '/' + channel + '/' + version)
     if args.plan:
@@ -826,7 +832,7 @@ def _build(args, stack):
                        distribution_root=distribution_root(game_version),
                        output=str(canonical) if canonical else 'build/runs/<run-id>/output',
                        game_root=tools.get('game_root'), reference_root=tools.get('reference_root'),
-                       source_client=identity, runtime_realms=runtime_realms,
+                       source_client=identity, runtime_realms=runtime_realms, evidence_realms=evidence_realms,
                        pins=resource_pins(config, identity['build']), reference_snapshot=target.get('snapshot'),
                        python=len(plan['python']), assets=len(plan['assets']), defaults=len(plan['defaults']),
                        reference_hashes=target['reference_hashes'],
@@ -861,7 +867,7 @@ def _build(args, stack):
                   development_only=development_package(target, args.mode), overrides=target.get('overrides'),
                   resource_pins=resource_pins(config, identity['build']),
                   reference_snapshot=target.get('snapshot'),
-                  source_client=identity, runtime_realms=runtime_realms,
+                  source_client=identity, runtime_realms=runtime_realms, evidence_realms=evidence_realms,
                   reference_hashes=target['reference_hashes'], tools=tools, git=build_git,
                   workspace=str(work), output=str(out), evidence=str(record), logs=str(logs),
                   wotmod=str(out / 'driftkings.wotmod'), canonical=str(canonical) if canonical else None)
@@ -871,7 +877,8 @@ def _build(args, stack):
         inventory = source_inventory(root, plan, production_inputs)
         report['inputs'] = inventory
         components = sorted(c['entrypoint'] for c in plan['components'] if c['enabled'] and c['kind'] == 'feature')
-        overrides = python_overrides(root, config, release, version, components, report['development_only'])
+        overrides = python_overrides(root, config, release, version, components, report['development_only'],
+                                     runtime_realms, game_version)
         scope.phase, scope.component = 'compile', 'python27'
         compiled = work / 'compiled'
         print('Compiling Python 2.7: %d modules (%s, %s)' % (len(plan['python']), version, channel), flush=True)

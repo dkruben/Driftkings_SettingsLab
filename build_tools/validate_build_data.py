@@ -28,6 +28,8 @@ except ImportError:
     from validate_installer_assets import validate as validate_installer_assets
 
 ROOT = Path(__file__).resolve().parents[1]
+# Stable validation record vocabulary. The enabled subset lives in game.supported_realms.
+PRODUCTION_REGIONS = ('EU', 'NA', 'ASIA', 'CN')
 MANIFEST_KEYS = {'schema_version', 'id', 'kind', 'enabled', 'entrypoint', 'config_files', 'assets'}
 
 
@@ -51,7 +53,7 @@ def supported_realms(config):
     realms = config['game'].get('supported_realms')
     require(isinstance(realms, list) and realms and
             all(isinstance(item, str) and re.fullmatch(r'[A-Z]{2,5}', item) for item in realms) and
-            len(set(realms)) == len(realms),
+            len(set(realms)) == len(realms) and (realms == ['CT'] or set(realms) <= set(PRODUCTION_REGIONS)),
             'Invalid supported_realms: a list of unique uppercase realm codes is required')
     return realms
 
@@ -234,13 +236,33 @@ def report_target(config, report):
     return target
 
 
+def distribution_realms(config, profile):
+    """Distribution policy for one shared package. Evidence describes inputs, never entitlement."""
+    realms = sorted(supported_realms(config))
+    require(set(realms) == set(PRODUCTION_REGIONS),
+            'Shared updates require all production realms: schema 2 has no regional routing')
+    # A confirmed conflict in a required native input needs a new reviewed distribution plan.
+    # Never silently deliver a partial package through the shared updater.
+    require(profile.get('incompatible_resources', {}) == {},
+            'Known native resource incompatibility blocks shared distribution')
+    return realms
+
+
 def production_realms(root, config, report, game_version=None):
     target = report_target(config, report)
     require(game_version is None or game_version == target['game_version'], 'Release artifacts target another client')
     identity = report['source_client']
     profile = production_profile(root, config, identity)
-    realms = sorted(profile['realm_evidence'])
-    require(report.get('realm') == identity['realm']
+    evidence = sorted(profile['realm_evidence'])
+    if 'evidence_realms' in report:
+        realms = distribution_realms(config, profile)
+        require(report['evidence_realms'] == evidence, 'Build report realm evidence mismatch')
+    else:
+        # Legacy reports retain exactly their original scope. Never widen a signed installer.
+        require(target['profile_key'] != target['name'] or report.get('version') == '0.1.11',
+                'Missing build report realm evidence')
+        realms = evidence
+    require(report.get('realm') == identity['realm'] and set(realms) <= set(PRODUCTION_REGIONS)
             and report.get('runtime_realms') == realms, 'Build report realm evidence mismatch')
     return realms
 

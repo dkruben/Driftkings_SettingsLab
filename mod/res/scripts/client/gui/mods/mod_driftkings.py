@@ -9,10 +9,16 @@ def init():
     global _core
     if _core is not None:
         return
-    from realm import CURRENT_REALM
-    if CURRENT_REALM not in ('EU', 'NA', 'ASIA', 'CN', 'CT'):
-        logging.getLogger('Driftkings.Loader').warning('Unsupported client realm: %s; Driftkings disabled',
-                                                       CURRENT_REALM)
+    import driftkings
+    from driftkings.regions import accepts
+    try:
+        from helpers import getClientVersion
+        from realm import CURRENT_REALM
+        if not accepts(driftkings, CURRENT_REALM, getClientVersion()):
+            logging.getLogger('Driftkings.Loader').warning('Unsupported client identity. Driftkings disabled')
+            return
+    except Exception:
+        logging.getLogger('Driftkings.Loader').warning('Client identity unavailable. Driftkings disabled')
         return
     from driftkings.core import Core
     core = Core()

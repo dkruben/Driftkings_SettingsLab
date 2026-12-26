@@ -28,6 +28,7 @@ from driftkings.common.utils.colorratting import getStatisticColor
 from driftkings.core.callbacks import callback, cancelCallback
 from driftkings.core.panel_macros import uses_tdv
 from driftkings.logger import get_logger
+from driftkings.regions import canonical_realm
 from driftkings.settings.service import settings_service
 from driftkings.stats.vehinfo import calculateRatingScale, getVehicleInfoData, scaleValuesInstance
 
@@ -286,7 +287,7 @@ class Events(object):
 
     @staticmethod
     def request(region, request, **kwargs):
-        if region is None:
+        if region is None or canonical_realm(CURRENT_REALM) == 'CN':
             # No statistics API serves this client's region (CN); the caller receives no data.
             return None
         if region not in Events.SUPPORTED_REGIONS:
@@ -313,7 +314,7 @@ class Events(object):
 
     @staticmethod
     def userRegion(databaseID):
-        if CURRENT_REALM == 'CN':
+        if canonical_realm(CURRENT_REALM) == 'CN':
             # CN has no statistics API here. Its accounts must never be sent to the EU, NA or ASIA APIs.
             return None
         databaseID = int(databaseID)

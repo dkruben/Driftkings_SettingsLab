@@ -1,15 +1,16 @@
-# Driftkings SettingsLab – AI context
+# Driftkings SettingsLab architecture and release reference
 
-Authoritative technical context for AI development assistants (Claude Code, Codex, ChatGPT and others). Read this file before any substantial investigation, development, validation or release task. Do not re-investigate facts recorded here unless a change makes them stale.
+This document covers the runtime, build inputs, validation and release process. The filename is retained for existing links and build evidence. Dated observations describe the specified builds only.
 
 ## 1. Project identity
 
 - **Purpose:** an interface modpack for World of Tanks: battle, hangar and aiming enhancements, vehicle markers and one settings panel.
 - **Repository:** `https://github.com/dkruben/Driftkings_SettingsLab` (GPL-3.0). Run commands at the root of the local checkout.
 - **Technologies:** client runtime in Python 2.7; build tooling in Python 3; Flash/ActionScript 3 libraries; Gameface UI in ES5 JavaScript (tests with Node 20); installer in Inno Setup 6.7.1 with a small C# helper.
-- **Public release** [0.1.10 stable](releases/0.1.10-validation.md) for WoT 2.4.2.1.
+- **Public release** [0.1.11 Stable](releases/0.1.11-validation.md) for WoT 2.4.2.2. The signed installer accepts EU only. The EU waiver and other regions' scope decisions belong to this version.
+- **Historical release** [0.1.10 stable](releases/0.1.10-validation.md) for WoT 2.4.2.1.
 - **Historical release** **0.1.9 stable** (`v0.1.9`, commit `14eade6e`) for World of Tanks **2.4.2.1**, published 2026-12-02 through the protected gate. Record `docs/releases/0.1.9-validation.md`: EU, ASIA and CN `SOURCE VERIFIED`; NA `OWNER WAIVER`; K2 `FIXED`. Earlier releases (0.1.7, 0.1.8) are historical.
-- **Development** [0.1.11 direct stable preparation](releases/0.1.11-readiness.md) targets EU SD 2.4.2.2 #1018. No intermediate beta. Publication remains subject to section 7.
+- **Development** 0.1.12 regional policy work uses EU SD 2.4.2.2 #1018 as the input reference. Version preparation, signing and publication are separate steps. See section 7.
 
 ## 2. Approved architecture
 
@@ -21,15 +22,15 @@ Authoritative technical context for AI development assistants (Claude Code, Code
 - Universal WOTMOD whenever compatibility is demonstrated.
 - Exclusions: LESTA, RU and PT_RU are outside the project scope.
 
-**No production realm is the exclusive or preferred reference.** EU #1000, NA #999, ASIA #998 and CN #997 are production realms with equal standing. CT (#995, #996) is a development and testing environment, not a public requirement. `na999` is the configured target that was used for the recent validations. It is not an architectural dependency. The same validation could have been performed on another compatible production client.
+**All production regions have equal standing.** EU, NA, ASIA and CN are production regions. Common Test is a separate development environment. The selected input build may change without changing this policy.
 
 Known contradictions in the implementation are listed in section 9.
 
 ## 3. Git strategy
 
-- `main`: stable releases, hotfixes, nanopatches and micropatches.
-- `develop`: major improvements, new features and CT development.
-- Temporary branches only when genuinely necessary. No unnecessary worktrees.
+- All development belongs on `develop`, including documentation, hotfixes, security patches, dependency changes, WoT updates, tests and release preparation. Use one permanent development checkout.
+- Reserve `main` for authorised integration of stable releases and their official release documentation. Make no direct edits there. Separate release checkouts may be used for reproducible official builds.
+- Validate locally, commit to develop, push to origin/develop and check CI. Prepare the version on develop and submit the release PR to main. After approval and merge, build the release, obtain the owner’s signature, complete final validation and publish through the protected gate.
 - No evidence-only commits. Do not add commits that exist only to record a validation.
 - Published tags and release artifacts are immutable. Never modify a published release.
 - CI (`python-package.yml`, job `validate`, the context `protect-main` requires): every push to `main`, `develop` or `release/**` runs in its own concurrency group (its run id) and is never cancelled; pull requests into `develop` run too, and only a superseded pull request run is cancelled. Pull requests into `main` have no run of their own: their `validate` check is the push run of the head commit. No rule restricts the source branch; a head commit without such a push run has no check, so the merge stays blocked.
@@ -63,6 +64,12 @@ All commands run from the repository root.
 
 ## 5. Dependencies and toolchain
 
+### Distribution and regional evidence
+
+The supported production list is `game.supported_realms` in `build_data/build_config.json`. Its vocabulary must agree with the production validation record. A target identifies one reviewed source build. New reports list `runtime_realms` for distribution and `evidence_realms` for reviewed inputs. Neither field records a gameplay result. The compiler embeds the distribution policy in the Python package and the update helper. Dev/debug and CT builds receive no production update permission.
+
+For a new patch, keep each generator tied to its source identity and reviewed pins. Compare each available region's native resources independently. Document missing inputs as unverified. For a known incompatible required resource, record the affected region and generator under the production profile's `incompatible_resources` mapping. A non-empty mapping blocks shared distribution until the conflict is resolved. Schema 2 supports one shared package per game version. It cannot safely route a variant to only one region. Optional service failures should be handled by the component concerned.
+
 ### Multi-build target selection (Phases 5A to 5C)
 
 The schema remains at version 1. `target_spec` in `build_tools/validate_build_data.py` resolves the effective identity. Legacy production entries with only `realm` and `build` retain the global game version, the matching `production_clients[realm]` pin and the reviewed realm profile. Existing cross-realm aliases retain their own reference checks. CT uses its own build and version table.
@@ -70,7 +77,7 @@ The schema remains at version 1. `target_spec` in `build_tools/validate_build_da
 | Target | WoT | Build | Revision | WGC snapshot | Resource selection |
 |---|---|---|---|---|---|
 | eu1011 | 2.4.2.1 | 1011 | 2672068 | 2.4.2.5544 | Historical production profile EU |
-| eu1018 | 2.4.2.2 | 1018 | 2683203 | 2.4.2.5556 | Independent EU-only production profile, signed validation pending |
+| eu1018 | 2.4.2.2 | 1018 | 2683203 | 2.4.2.5556 | Independent EU input profile for shared distribution. See the release-specific evidence. |
 
 To add a production build alongside an existing one, declare `realm`, `build`, `game_version`, `revision`, `snapshot` and the explicit boolean `development_only` on its target. The optional `overrides` revision is checked against the XML when pinned. Use a separate `reference.production_profiles[<target>]` after review. Target-specific profiles cannot alias another build. Their pinned identity must match the target. Selection by realm alone fails when ambiguous. Explicit selection must agree with the installed client and the reference. The controller resolves a fresh set of generators for each build.
 
@@ -90,12 +97,12 @@ The WoT version determines the distribution directory, release metadata and evid
 
 ### Local inputs
 
-- **Canonical sources:** the local snapshot stores are `Driftkings_WoT_Sources/wot-src-EU` (2.4.2.5544), `wot-src-EU1018` (2.4.2.5556), `wot-src-NA` (2.4.2.5545), `wot-src-ASIA` (2.4.2.5543), `wot-src-CN` (2.4.2.5542) and `wot_src_CT` (2.4.2.0 Common Test #996). Do not modify them.
+- **Source references:** the [regional source repository](https://github.com/izeberg/wot-src) provides 2.4.2.2 snapshots for EU #1018 (2.4.2.5556), NA #1020 (2.4.2.5557), ASIA #1017 (2.4.2.5554) and CN #1019 (2.4.2.5555). Only the EU #1018 profile has reviewed packaged inputs for this game version. Preserve older snapshots separately. Common Test has its own development inputs.
 - **Local toolchain:** `build_data/toolchain.local.json` (git-ignored). Path precedence: CLI argument, then `DK_*` environment variable, then the `targets` section for the selected target, then the local default, then discovery.
 - **Required tools:** Python 2.7 (for the compile worker), Flex SDK (`mxmlc`), Java 8, the Adobe Animate `playerglobal.swc`, a C# compiler (Roslyn preferred), Inno Setup 6.7.1 and Node 20.
 - **Reference handling:** only eight reviewed Python reference files may be compared after CRLF-to-LF normalization. Bare CR is refused, and every other byte is compared exactly. Binary resources, SWF, SWC, WOTMOD, patch files and signed manifests are compared by raw SHA-256.
 - **EU #1011 Flash inputs:** populate the ignored local SWCs from the matching client with `python -B build_tools/acquire_flash_inputs.py --realm EU --build 1011 --client <client-root> --install-tree`. The manifest and the embedded SWF digests pin the acquired libraries.
-- **Machine-specific:** drive letters, game folders and tool paths. These are not architecture.
+- Keep drive letters, game locations and tool paths in local configuration.
 - **Never put private keys, credentials, tokens or secrets in the repository or in any document.**
 
 ## 6. Build architecture
@@ -193,7 +200,7 @@ Everything else still applies, and an unknown impact relaxes nothing.
 
 ## 8. Validation knowledge
 
-Status: **PASS**, **PARTIAL**, **NOT TESTED**, **NOT APPLICABLE**.
+Status values include **PASS**, **PARTIAL**, **NOT TESTED** and **NOT APPLICABLE**. The following dated results and the component history in section 10 apply only to their original candidates. See section 1 for the public release.
 
 | Item | Status | Scope and commit | Limitation |
 | --- | --- | --- | --- |
@@ -201,7 +208,7 @@ Status: **PASS**, **PARTIAL**, **NOT TESTED**, **NOT APPLICABLE**.
 | Release manager lifecycle (simulated) | PASS | Synthetic keys and mocked GitHub: build, signing, finalization, validation and K2 evidence, owner review, approval request, approved publication, interruption and recovery (`tests/build/test_release_pipeline.py` and others) | The release-manager `--approved` route, its gate dispatch and a real K2 run await their first production use. |
 | v0.1.9 integrity (read-only) | PASS | 2026-12-02: `release.py status` and `verify`; all 11 public assets equal the local signed folder; tag `14eade6e` unchanged | Not rebuilt, re-signed or republished. |
 | Runtime suite | PASS | Current tree (787 tests) | Source tests; not a client run. |
-| Client identities | PASS | NA #999 (2664941) and EU #1000 (2664941) | The CT client is installed at `C:\Games\World_of_Tanks_CT` (#996). |
+| Client identities | PASS | NA #999 (2664941) and EU #1000 (2664941) | CT #996 was recorded separately. |
 | NA and EU consumed-resource equivalence | PASS | Source comparison of 13 Gameface resources, 8 SWCs and 1 vehicle-marker SWF | Equivalence of sources is not runtime validation. |
 | Reviewed Python reference equivalence | PASS | Eight reviewed files, LF and CRLF only | Other files must match raw bytes. |
 | Real NA development WOTMOD | PASS | `0.1.8-beta.2`, SHA-256 `68220ffa…cbca4` | Built before the installer fix. |
@@ -225,7 +232,7 @@ Status: **PASS**, **PARTIAL**, **NOT TESTED**, **NOT APPLICABLE**.
 
 These are recorded so that future work does not treat them as intended design:
 
-- `build_config.json` declares `production_profiles.EU.alias_of = NA`. The shared native pins were verified byte-identical between EU 1007 and NA 1010 for Python, SWC, Gameface inputs and the native lock (Phase 13.3). The EU alias is therefore the consolidated design, not a temporary workaround. The former EU-to-NA999 alias and its EU 1000 waiver evidence were removed.
+- The historical 2.4.2.1 profiles for NA, ASIA and CN alias the reviewed EU profile with region-specific overrides. The 2.4.2.2 `eu1018` target has its own independent input profile. Never reuse historical aliases as proof for a new build.
 - Scope is candidate-specific: any production realm (EU, NA, ASIA, CN) may be marked OUT OF SCOPE by one release record, with owner approval, for that release only. Every region must still be accounted for, and an out-of-scope region is never verified compatibility. No realm has permanent priority.
 - `validate_build_data.py` and `vehicle_markers_patch.py` keep a `995` fallback for the historical native lock that has no `clientBuild` field. This is a legacy contract, kept on purpose.
 
@@ -257,7 +264,7 @@ These are recorded so that future work does not treat them as intended design:
 
 **WNX policy and preservation.** WNX remains cache-only. The frozen Phase 1 candidate used radio, tracking and stun assistance, with publisher equivalence unconfirmed. Publisher approval for automated acquisition and redistribution remains unresolved. The candidate excludes automatic Tomato.gg acquisition, the HTML scraper and bundled third-party expected values. Preserve the accepted NA Remove Fog recovery archive and session evidence.
 
-**Rollback and evidence.** The existing Phase 3A directory is `E:/DK_TMP/SettingsLab-Native-TLS-Phase2/phase3a/`. It contains integrity records, `rollback.json` and the accepted EU production-origin markers. Verified rollback files in that directory:
+**Rollback and evidence.** The historical Phase 3A archive contains integrity records, `rollback.json` and the accepted EU production-origin markers. Verified rollback files in that directory:
 
 - EU `rollback-26aa6d7c07e1b2856a1c39f8bcf8d937a9c7246347114b7069b35283e79384c6.wotmod` (SHA-256 `26aa6d7c07e1b2856a1c39f8bcf8d937a9c7246347114b7069b35283e79384c6`).
 - NA `rollback-8b80304138a38e24ef8ba703f950595f894922adfbd49d8ed6408b240e05a7e6.wotmod` (SHA-256 `8b80304138a38e24ef8ba703f950595f894922adfbd49d8ed6408b240e05a7e6`).
@@ -580,9 +587,9 @@ The internal development candidate is `../Release_Evidence/archive/runs/20261202
 
 Automated validation recorded 629 build tests passed with 2 skipped, 947 runtime tests passed under each of Python 3 and Python 2.7, 32 frontend suites passed, and 7 artifact tests passed with 2 skipped. The skips cover a historical installed-client test, POSIX descriptor support and two unavailable historical artifact references. The installer payload tests exercised the `mods/2.4.2.1/` destination. Native installer execution and end-to-end updater validation remain pending.
 
-**EU installation (2026-12-02).** The owner authorized EU installation while closed. The EU client reported 2.4.2.1 #1011, revision 2672068. The active `mods/2.4.2.1` and `res_mods/2.4.2.1` trees contained only their readme files, with no prior package or conflicts. The accepted WOTMOD was installed at `D:\Games\World_of_Tanks_EU\mods\2.4.2.1\driftkings.wotmod` and its size and SHA-256 matched the accepted candidate. The rollback baseline is an absent package. There were no prior bytes to back up. Restoring that baseline requires separate authorization to remove just this verified file while EU is closed. Configurations, caches, refresh timestamps and earlier version directories were untouched.
+**EU installation (2026-12-02).** The owner authorized EU installation while closed. The EU client reported 2.4.2.1 #1011, revision 2672068. The active `mods/2.4.2.1` and `res_mods/2.4.2.1` trees contained only their readme files, with no prior package or conflicts. The accepted WOTMOD was installed at `mods/2.4.2.1/driftkings.wotmod` and its size and SHA-256 matched the accepted candidate. The rollback baseline is an absent package. There were no prior bytes to back up. Restoring that baseline requires separate authorization to remove just this verified file while EU is closed. Configurations, caches, refresh timestamps and earlier version directories were untouched.
 
-**NA installation (2026-12-02).** The installed NA client reports 2.4.2.1 #1012, revision 2672068. All 22 native inputs matched the EU pins byte-for-byte, including 13 Gameface inputs, eight SWCs and their embedded movies, and the marker SWF. The owner authorized installation while NA was closed. The active mod and loose override trees contained only their readme files. The rollback baseline is an absent package, with no prior bytes to back up. The accepted rc.2 WOTMOD was installed at `D:\Games\World_of_Tanks_NA\mods\2.4.2.1\driftkings.wotmod` and verified against the candidate size and SHA-256. The EU package digest and last-write timestamp matched before and after the NA installation. Configurations, caches, refresh timestamps and earlier version directories were untouched. Native runtime validation remains pending on both realms and uses the checklist below.
+**NA installation (2026-12-02).** The installed NA client reports 2.4.2.1 #1012, revision 2672068. All 22 native inputs matched the EU pins byte-for-byte, including 13 Gameface inputs, eight SWCs and their embedded movies, and the marker SWF. The owner authorized installation while NA was closed. The active mod and loose override trees contained only their readme files. The rollback baseline is an absent package, with no prior bytes to back up. The accepted rc.2 WOTMOD was installed at `mods/2.4.2.1/driftkings.wotmod` and verified against the candidate size and SHA-256. The EU package digest and last-write timestamp matched before and after the NA installation. Configurations, caches, refresh timestamps and earlier version directories were untouched. Native runtime validation remains pending on both realms and uses the checklist below.
 
 **Manual runtime checklist.** Mark each item tested with its result, untested, or unavailable. Cover startup and SettingsLab initialization, Holiday Ops and standard hangar where available, settings open and close, carousel, crew progression and Marks of Excellence. Across ordinary and simple loading where available, exercise team panels and TAB, marker HP updates, death and disposal, minimap, normal and artillery aiming, ribbons and High Caliber, battle results and return to hangar, then clean shutdown. Spread the checks across battles as needed. Observe XVM refresh only if naturally due and keep WNX cache-only. SessionStats alpha.9-finance.1 economic validation remains pending after its own 2.4.2.1 review.
 
@@ -606,17 +613,6 @@ On NA #1012, the rc.2 patch places `clear(marker)` at the start of native `Vehic
 - Separate Holiday Ops hangar variant coverage.
 - Naturally due production XVM refresh. The reviewed session supplied no refresh evidence.
 
-## 11. Safety rules for AI assistants
+## 11. Isolation and release safety
 
-Do not:
-
-- modify an installed game client, or launch or terminate a live game, without explicit owner authorisation;
-- run an installer or uninstaller on the development host;
-- modify the Windows registry, uninstall records, antivirus settings or repository protections;
-- access private signing keys, credentials or tokens;
-- publish, sign or replace a release, or modify `main`, without authorisation;
-- delete unique evidence or unknown files, or run destructive cleanup;
-- invent compatibility claims or treat a historical realm selection as permanent;
-- rebuild published artifacts or reintroduce retired global mirrors.
-
-For executable installer tests, use an isolated Windows environment with its own registry and drives, and drive it from PowerShell with argument arrays. Git Bash rewrites `/` switches (`/VERYSILENT` became a Git path). Never test the installer against a folder on a host that has a live client, because discovery scans every fixed drive and the registry.
+Test executable installers only in a disposable Windows environment with its own registry and drives. Discovery scans fixed drives and the registry. Use PowerShell argument arrays to preserve Inno Setup switches. Keep private signing material outside the checkout and preserve published artifacts and original validation evidence.

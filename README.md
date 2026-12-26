@@ -1,10 +1,13 @@
-# Driftkings SettingsLab
+# Driftkings SettingsLab for World of Tanks
 
-**A customizable interface modpack for World of Tanks**: battle statistics, hangar enhancements, aiming tools, vehicle markers and one integrated settings panel.
+Customize your hangar, aiming reticles, vehicle markers and battle statistics from one settings panel. Save profiles for different play styles and switch individual features on or off.
+
+Driftkings SettingsLab is designed for the official World of Tanks clients in **EU, NA, ASIA and CN**. Regional testing coverage varies by release. **RU/Lesta clients are unsupported.**
 
 [![Latest release](https://img.shields.io/github/v/release/dkruben/Driftkings_SettingsLab?label=Latest%20release)](https://github.com/dkruben/Driftkings_SettingsLab/releases/latest)
 [![0.1.11 Stable](https://img.shields.io/badge/0.1.11-Stable-brightgreen)](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.11)
-[![World of Tanks EU 2.4.2.2 build 1018](https://img.shields.io/badge/WoT_EU-2.4.2.2_%231018-red)](docs/releases/0.1.11-validation.md)
+[![World of Tanks 2.4.2.2](https://img.shields.io/badge/World_of_Tanks-2.4.2.2-red)](#compatibility)
+[![Project regions](https://img.shields.io/badge/Regions-EU_%C2%B7_NA_%C2%B7_ASIA_%C2%B7_CN-blue)](#supported-regions)
 [![Discord](https://img.shields.io/badge/Discord-Community-5865F2)](https://discord.gg/k2Stjv5fS5)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-green)](licence)
 
@@ -12,64 +15,80 @@
 
 ## Download
 
-The latest published release is **[Driftkings 0.1.11 Stable](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.11)** for **World of Tanks EU SD 2.4.2.2 #1018**.
+**[0.1.11 Stable](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.11)** is the latest public release for World of Tanks **2.4.2.2**.
+
+> **Current installer limitation** — The 0.1.11 Windows installer accepts EU clients only. This includes the installer inside the Setup ZIP. The [regional changes planned for 0.1.12](#planned-for-0112) are still in development. Check the [compatibility table](#supported-regions) before choosing a download.
 
 | Download | When to use it |
 | --- | --- |
-| [Windows installer](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/Driftkings-0.1.11-WoT-2.4.2.2-Setup.exe) | Recommended for a fresh installation or an update. |
+| [Windows installer](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/Driftkings-0.1.11-WoT-2.4.2.2-Setup.exe) | Recommended for an EU installation or update. |
 | [Manual ZIP](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/Driftkings-0.1.11-WoT-2.4.2.2.zip) | Install the WOTMOD yourself. The archive includes the default settings for new installations. |
-| [WOTMOD only](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/driftkings.wotmod) | Replace the mod file if you already have your settings. |
+| [WOTMOD only](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/driftkings.wotmod) | For existing installations with a compatible game version and saved settings. |
 
 [SHA-256 checksums](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/SHA256SUMS.txt) · [Detached signature](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/SHA256SUMS.txt.sig) · [All releases](https://github.com/dkruben/Driftkings_SettingsLab/releases)
 
 ## What it offers
 
-Enable only the components you want. Each one can be configured from a single settings panel, with profiles and live previews.
+The standalone package includes its own Gameface and Scaleform integration. You can use it without installing another mod.
 
 - **Battle** – custom player panels and team statistics, vehicle markers, performance ratings (WN8, EFF, WNX, XTE, XTDB and others), Marks of Excellence and High Caliber progress, vehicle health, minimap enhancements, spotted and assist notifications, Sixth Sense alerts and a battle log.
-- **Aiming & camera** – third-person and sniper camera options, gun traverse limits, aiming reticles and countdown, shell flight time, armour-penetration indicator, artillery blast radius, server turret synchronization, autoaim target highlight and repair shortcuts.
+- **Aiming and camera** – third-person and sniper camera options, gun traverse limits, aiming reticles and countdown, shell flight time, armour-penetration indicator, artillery blast radius, server turret synchronization, autoaim target highlight and repair shortcuts.
 - **Hangar** – vehicle carousel with statistics, crew progression, Marks of Excellence in the hangar and tech tree, service-record ratings, hangar preferences, an editable hangar clock and an account manager.
 - **Utilities** – a footer launcher that opens the settings panel from the hangar, an optional clan-reward collector, a sound-bank loader and an optional, off-by-default fog-removal option (see below).
 
-Ratings and progress figures are estimates. They do not predict battle results, awards or gun-mark progress. Vehicle-marker customization applies to regular battle modes; special modes keep the native markers.
+Ratings and progress figures are estimates. They do not predict battle results, awards or gun-mark progress. Vehicle-marker customization applies to regular battles. Special modes keep the native markers.
+
+### Aiming reticles
+
+Display the client and server reticles together while keeping your native server aim preference. Choose from six styles — Chevron, Arc, Needle, Diamond, Corners and Dash.
 
 ## Compatibility
 
-Driftkings is a standalone package: it needs no other mod and includes its own interface layer.
+### Supported regions
 
-| Area | Status |
+The project targets four production regions. Support describes the intended audience. The coverage column records what was checked for this release. The installer column below describes the **published 0.1.11** installer. A matching game version alone cannot establish compatibility with regional interface files.
+
+| Client | Project support | 0.1.11 installer | Coverage and limitations |
+| --- | --- | --- | --- |
+| EU | Supported | Accepted | EU SD 2.4.2.2 #1018 supplied the build inputs. The owner waived further gameplay tests. |
+| NA | Supported | Rejected | Outside the 0.1.11 validation scope. Compatibility with the current build remains unverified. |
+| ASIA / SEA | Supported | Rejected | SEA is the historical name for ASIA. Outside the 0.1.11 validation scope. |
+| CN | Supported | Rejected | Outside the 0.1.11 validation scope. Online player statistics are unavailable. |
+| RU / Lesta (Мир танков) | Unsupported | Rejected | No official Driftkings installation or update support. |
+| Common Test (CT) | Development only | Rejected | Use a matching test build. Production updates are disabled. |
+
+The client region is independent of the interface language. For example, an EU client in Russian or Chinese remains an EU client.
+
+### Tested environments
+
+The [0.1.11 validation record](docs/releases/0.1.11-validation.md) covers the EU reference, automated tests and an isolated update from 0.1.10. Windows Sandbox tests used simulated game folders. The owner accepted the remaining EU gameplay risk. No in-game result is claimed for the signed package.
+
+### Current release limitations
+
+The 0.1.11 WOTMOD recognizes EU, NA, ASIA and CN at startup. Its Windows installer has a narrower region check. A manual copy does not establish that the native interface, markers or reticles will work on a particular regional build. The older loader also lacks the SEA alias. If your client is outside the tested scope, wait for a release with evidence for your build.
+
+### Historical validation
+
+[0.1.10](docs/releases/0.1.10-validation.md) and [0.1.9](docs/releases/0.1.9-validation.md) targeted 2.4.2.1. Version 0.1.8 targeted 2.4.2.0. These results belong to those builds only.
+
+| 0.1.9 client | Evidence at the time |
 | --- | --- |
-| 0.1.11 Stable | **EU SD 2.4.2.2 #1018 only.** NA, ASIA and CN are outside the scope of this release. |
-| EU validation | Automated checks and the isolated update from 0.1.10 passed. The owner waived in-game testing of the signed package. [Validation record](docs/releases/0.1.11-validation.md) |
-| Game version (0.1.10, historical) | [World of Tanks 2.4.2.1](docs/releases/0.1.10-validation.md) |
-| Game version (0.1.9, historical) | World of Tanks **2.4.2.1** |
-| Game version (0.1.8, historical) | World of Tanks **2.4.2.0** |
-| Production regions for 0.1.9 | **EU, NA, ASIA and CN**, subject to the verification status below |
-| Other regions | Not supported |
-
-### Historical verification for 0.1.9
-
-| Region | Client build | Status |
-| --- | --- | --- |
-| EU | 2.4.2.1 #1011 | Installed-client identity and native inputs verified. Gameplay validation pending. |
-| NA | 2.4.2.1 #1012 | Installed-client identity and native inputs verified. Exercised gameplay scope accepted by the owner. |
-| ASIA | 2.4.2.1 #1014 | Source-level compatibility only. No installed-client or gameplay validation. |
-| CN | 2.4.2.1 #1013 | Source-level compatibility only. No installed-client or gameplay validation. |
-
-A matching game version alone does not guarantee that a region is validated for a given Driftkings release. Please report problems on [Discord](https://discord.gg/k2Stjv5fS5) or [GitHub](https://github.com/dkruben/Driftkings_SettingsLab/issues).
+| EU #1011 | Installed client and native inputs checked. |
+| NA #1012 | Installed client and native inputs checked. The owner accepted the exercised gameplay scope. |
+| ASIA #1014 and CN #1013 | Source review only. |
 
 ## Installation
 
-Close World of Tanks before you install or update. Check your client version against the release notes. Do not move an older WOTMOD into a newer game version folder.
+Close World of Tanks, check the region and version, and back up `mods/configs/driftkings` before updating. If you have several clients, select the folder for the intended installation. Do not move an older WOTMOD into a newer game version folder.
 
-### Option 1 – Windows installer (recommended)
+### Option 1 – Windows installer (EU only in 0.1.11)
 
 1. Download and run the [0.1.11 Windows installer](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/Driftkings-0.1.11-WoT-2.4.2.2-Setup.exe).
 2. Choose your language and confirm the game folder (the one that contains `version.xml`).
 3. Pick **Recommended**, **Complete** or **Custom** and choose the components to enable.
 4. Start the game and open **Driftkings settings** from the launcher in the hangar footer.
 
-The installer keeps your existing settings when you reinstall. To choose the components again, select **Reset to defaults and choose the components again** on the folder page; your current settings are backed up first.
+The installer keeps your existing settings when you reinstall. To choose the components again, select **Reset to defaults and choose the components again** on the folder page. The installer backs up your current settings first.
 
 ### Option 2 – Manual installation
 
@@ -78,11 +97,13 @@ The installer keeps your existing settings when you reinstall. To choose the com
 3. **New installation only** — extract the included `Driftkings-defaults.zip` into the game folder. When updating, skip this step to keep your settings in `mods/configs/driftkings`.
 4. Start the game and open **Driftkings settings** from the launcher in the hangar footer.
 
-The package is installed to `mods/2.4.2.2/driftkings.wotmod`. Make sure the folder matches your game version.
+Check that you have one active copy at `mods/2.4.2.2/driftkings.wotmod`. Keep your personal settings when replacing the package.
 
 ### Updating
 
-The in-game updater downloads the signed update, checks its signature, size and SHA-256 before applying it, and applies it after the game has closed. Your settings under `mods/configs/driftkings` are kept.
+The updater needs access to GitHub. It verifies the signed manifest, game version, download size and SHA-256. Confirm installation in the settings panel and close the game so the helper can apply the update. Settings remain in `mods/configs/driftkings`.
+
+If the service is unreachable, use a matching download from the [release page](https://github.com/dkruben/Driftkings_SettingsLab/releases). Never change the client region or rename game folders to force an installation.
 
 ## Settings, profiles and updates
 
@@ -90,9 +111,11 @@ The settings panel includes profiles, themes, UI scale, translations and update 
 
 Custom images and sounds go in `mods/configs/driftkings/images/` and `mods/configs/driftkings/sixthsense/`. Uninstalling keeps these folders.
 
-### Statistics data
+### Statistics and regional services
 
-Expected values for the statistics ratings are refreshed automatically from an HTTPS source, with retries and a last-known-valid local cache kept if a refresh fails. Ratings that use the WNX formula read the local cache only: Driftkings does not fetch WNX data from the internet.
+Online player ratings depend on regional statistics services. On CN, Driftkings skips player statistics requests and never redirects those accounts to EU, NA or ASIA services. Other features remain available when a statistics service cannot be reached. Account Manager keeps saved logins associated with their regions.
+
+Expected values for the statistics ratings are refreshed automatically from an HTTPS source, with retries and a last-known-valid local cache kept if a refresh fails. Ratings that use the WNX formula read the local cache only. Driftkings does not fetch WNX data from the internet.
 
 ### Anonymous statistics (optional)
 
@@ -108,7 +131,18 @@ Anonymous usage statistics are **off by default**. When you turn them on, the mo
 
 ## Languages
 
-In-game text is available in 18 languages: Chinese (Simplified and Traditional), Czech, German, English, Spanish, French, Hungarian, Italian, Japanese, Korean, Polish, Portuguese, Russian, Thai, Turkish, Ukrainian and Vietnamese. English is the fallback. Translation corrections are welcome on [Discord](https://discord.gg/k2Stjv5fS5).
+In-game text is available in 18 languages: Chinese (Simplified and Traditional), Czech, German, English, Spanish, French, Hungarian, Italian, Japanese, Korean, Polish, Portuguese, Russian, Thai, Turkish, Ukrainian and Vietnamese. English is the fallback. The installer has its own language selection. Translation corrections are welcome on [Discord](https://discord.gg/k2Stjv5fS5).
+
+## Planned for 0.1.12
+
+**In development. No public download is available.**
+
+- Separate the distribution regions from the client used for compilation and testing.
+- Accept matching EU, NA, ASIA (including SEA) and CN destinations in the Windows installer.
+- Check the client identity at startup and again before an update is applied. Reject unknown clients, RU/Lesta and Common Test on the production update channel.
+- Keep CN statistics requests disabled and preserve existing profiles.
+
+The source review covers EU #1018, NA #1020, ASIA #1017 and CN #1019. The regional source trees do not include the packaged Gameface files or the original vehicle marker movie. Those resources still need to be checked on NA, ASIA and CN. No live gameplay tests are claimed for 0.1.12.
 
 ## What's new in 0.1.11
 
@@ -131,7 +165,7 @@ In-game text is available in 18 languages: Chinese (Simplified and Traditional),
 - Vehicle-marker cleanup for the updated native battle markers.
 - Expected-value refresh uses verified HTTPS, with safe cache publication, retry backoff and last-known-valid cache retention.
 - WNX reads compatible local caches and handles calculation revisions without an online WNX refresh.
-- Production profiles for EU, NA, ASIA and CN, with the verification status shown above.
+- Production profiles for EU, NA, ASIA and CN. See [historical validation](#historical-validation) for coverage.
 
 ## What's new in 0.1.8
 
@@ -145,15 +179,15 @@ In-game text is available in 18 languages: Chinese (Simplified and Traditional),
 ## Support and issues
 
 - Questions and help: [Discord](https://discord.gg/k2Stjv5fS5).
-- Bugs and feature requests: open an issue on [GitHub](https://github.com/dkruben/Driftkings_SettingsLab/issues). Include your game version, region, the Driftkings version and, if possible, the relevant lines from `game.log`.
+- Bugs and feature requests: open an issue on [GitHub](https://github.com/dkruben/Driftkings_SettingsLab/issues). Include your game version, build number, region, Driftkings version and steps to reproduce the issue. Remove personal data before sharing excerpts from `game.log`.
 - Security concerns: see [SECURITY.md](SECURITY.md).
 
 ## Fair play
 
-Driftkings is an interface modpack. Wargaming decides what is permitted in World of Tanks. Check the current rules and terms before you use any mod, and keep the options you enable within them. The optional fog-removal setting is off by default and is turned on only by the user.
+Check the fair play policy for your region. The game operator decides which modifications are permitted. Enable only the options allowed by the current rules. The optional fog-removal setting is off by default and is turned on only by the user.
 
 ## Credits and license
 
-Driftkings SettingsLab is released under the **GNU General Public License v3.0**; see [licence](licence). Contributors are listed in the project's commit history. Thanks to the Driftkings community for testing and feedback.
+Driftkings SettingsLab is released under the **GNU General Public License v3.0**; see [licence](licence). Contributors are listed in the project's commit history. Thank you to the Driftkings community for testing, translations and feedback.
 
 World of Tanks is a trademark of Wargaming.net. This project is not affiliated with or endorsed by Wargaming.net.

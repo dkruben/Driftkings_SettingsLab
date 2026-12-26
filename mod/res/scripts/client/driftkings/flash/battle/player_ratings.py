@@ -23,6 +23,7 @@ from driftkings.core.panel_model import Roster
 from driftkings.flash.battle.meta.players_panel import PlayersPanelMeta
 from driftkings.interface_catalog import PANELS_LIBRARY
 from driftkings.logger import get_logger
+from driftkings.regions import canonical_realm
 from driftkings.settings.settings_data import profile_for_mode, PROFILES
 
 LOG=get_logger('Driftkings.PlayerPanelPro')
@@ -416,7 +417,7 @@ class RatingViews(object):
         self.resolvedRows=0
         colorblind=bool(getattr(self.view,'isColorBlind',lambda: False)())
         shared=(colorblind,ownID,getattr(player,'team',0),self.model.mode,self.model.widths,
-                getattr(arena,'guiType',None),CURRENT_REALM,self.model.restricted,
+                getattr(arena,'guiType',None),canonical_realm(CURRENT_REALM),self.model.restricted,
                 any(m.get('hasSelectedBadge') for m in self.model.metadata.values()))
         for ident,vehicle in vehicles.items():
             # Mode entities (accountDBID 0) resolve as players without statistics.
@@ -432,7 +433,7 @@ class RatingViews(object):
             if cached is None or cached[0]!=stamp:
                 values=self.model.values(ident,vehicle,stats,ownID,getattr(player,'team',0),data,getStatisticColor)
                 values['colorblind']=colorblind
-                values['frags']=stamp[6]; values['region']=CURRENT_REALM; values['battletype-key']=getattr(arena,'guiType',None)
+                values['frags']=stamp[6]; values['region']=shared[6]; values['battletype-key']=getattr(arena,'guiType',None)
                 # Vehicle descriptors are engine objects; snapshot the mutable
                 # dictionaries, but keep the immutable descriptor by reference.
                 snapshot=(shared,dict(vehicle),deepcopy(stats),deepcopy(stamp[3]),stamp[4],deepcopy(stamp[5]),stamp[6],
