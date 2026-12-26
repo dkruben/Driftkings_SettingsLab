@@ -15,7 +15,7 @@
 | | |
 | --- | --- |
 | **Latest published release** | **[Driftkings 0.1.10](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.10)** for World of Tanks **2.4.2.1** |
-| **Next release** | **0.1.11 Stable** for WoT **EU SD 2.4.2.2 #1018** has been built and is awaiting signing and final validation. [Validation plan](docs/releases/0.1.11-readiness.md). |
+| **Signed candidate** | **0.1.11 Stable** for WoT **EU SD 2.4.2.2 #1018** has been signed. Automated checks and the isolated update from 0.1.10 passed. The owner waived further EU gameplay testing for this candidate. [Validation record](docs/releases/0.1.11-validation.md). Protected approval and publication are pending. |
 | Release page | [github.com/dkruben/Driftkings_SettingsLab/releases](https://github.com/dkruben/Driftkings_SettingsLab/releases) |
 | Community | [Discord](https://discord.gg/k2Stjv5fS5) |
 
@@ -40,7 +40,7 @@ Driftkings is a standalone package: it needs no other mod and includes its own i
 
 | Area | Status |
 | --- | --- |
-| 0.1.11 candidate | EU SD 2.4.2.2 #1018 only. Signed package and gameplay acceptance pending. |
+| 0.1.11 candidate | EU SD 2.4.2.2 #1018 only. The owner accepted the remaining risk without an in-game test of this signed package. NA, ASIA and CN are outside the scope of 0.1.11. |
 | Game version (0.1.10) | [World of Tanks 2.4.2.1](docs/releases/0.1.10-validation.md) |
 | Game version (0.1.9) | World of Tanks **2.4.2.1** |
 | Game version (0.1.8, historical) | World of Tanks **2.4.2.0** |
