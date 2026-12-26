@@ -6,7 +6,7 @@
     "test": "cd ../.. && node tests/run_frontend.js"
   },
   "devDependencies": {
-    "acorn": "8.19.0",
+    "acorn": "8.19.2",
     "eslint": "10.15.0",
     "react": "19.2.3",
     "react-test-renderer": "19.2.3"
