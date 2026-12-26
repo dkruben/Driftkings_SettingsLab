@@ -205,7 +205,7 @@ def prepare(folder):
     release = read_json(ROOT / 'build_data/release.json')
     require(publication_state.eligible_for_signing(report),
             'Only signed-eligible production release builds can be uploaded; CT and diagnostic builds are excluded')
-    production_realms(ROOT, read_json(ROOT / 'build_data/build_config.json'), report)
+    production_realms(ROOT, read_json(ROOT / 'build_data/build_config.json'), report, manifest['gameVersion'])
     require(not absolute_paths(report), 'The build report carries local paths; run build_tools/sign_release.py')
     version = version_contract().Version(report['version'])
     channel = 'beta' if version.prerelease else 'stable'

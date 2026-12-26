@@ -62,6 +62,8 @@ class ProductionReadinessTests(unittest.TestCase):
                          'd46277e5b4ccde21d6c3e58196e133e478262bb7c00b624109fe48a591ea6003')
         self.assertEqual(set(profile['realm_evidence']), {'EU', 'NA', 'ASIA', 'CN'})
         profile['realm_evidence'].pop('EU')
+        self.assertIn('EU', self.config['reference']['production_profiles']['EU']['realm_evidence'])
+        self.config['reference']['production_profiles']['EU']['realm_evidence'].pop('EU')
         with self.assertRaisesRegex(ValueError, 'Owner realm evidence is missing for EU #1011'):
             production_profile(ROOT, self.config, identity)
         with self.assertRaisesRegex(ValueError, 'version/build/revision mismatch'):
@@ -89,13 +91,13 @@ class ProductionReadinessTests(unittest.TestCase):
         profiles['NA'] = profiles['EU']
         profiles['EU'] = {'alias_of': 'ASIA'}
         with self.assertRaisesRegex(ValueError, 'not a reviewed profile'):
-            resolved_production_profile(self.config, 'EU')
+            resolved_production_profile(self.config, 'EU', '1011')
         profiles['EU'] = {'alias_of': 'NA', 'generators': {}}
         with self.assertRaisesRegex(ValueError, 'unsupported fields'):
-            resolved_production_profile(self.config, 'EU')
+            resolved_production_profile(self.config, 'EU', '1011')
         profiles['EU'] = {'alias_of': 'NA', 'reference_sha256_overrides': {'sources/res/other.py': 'x' * 64}}
         with self.assertRaisesRegex(ValueError, 'unknown reference file'):
-            resolved_production_profile(self.config, 'EU')
+            resolved_production_profile(self.config, 'EU', '1011')
 
     def test_russian_realms_are_never_supported(self):
         for realm in ('RU', 'PT_RU', 'LESTA'):

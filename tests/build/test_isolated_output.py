@@ -209,7 +209,8 @@ class IsolatedOutputTests(unittest.TestCase):
             version = '0.1.8-beta.4' if channel == 'beta' else '0.1.8'
             release = {'package_id':'fixture','repository':'fixture','changelog':[], 'version':version}
             identity = dict(realm='NA' if mode == 'release' else 'CT', build='fixture', revision='fixture')
-            resolved = dict(name='fixture', identity=identity, reference_hashes={}, profile=(
+            resolved = dict(name='fixture', identity=identity, reference_hashes={}, generators={},
+                            game_version='2.4.2.1' if mode == 'release' else '2.4.2.0', profile=(
                 dict(realm_evidence={'NA':'fixture'}, generators={}) if mode == 'release' else None))
             writes=[]
             def stage(name, path):

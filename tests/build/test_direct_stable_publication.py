@@ -215,8 +215,10 @@ class DirectCommandTests(StableBuildCase):
         self.report['source_client'] = dict(realm='EU', build='1000', revision='2664941')
         with self.assertRaisesRegex(ValueError, 'another client than eu1011'):
             promotion.require_target_identity(self.report, 'eu1011')
-        promotion.require_target_identity(dict(self.report, source_client=dict(realm='EU', build='1011',
-                                                                              revision='2672068')), 'eu1011')
+        matching = dict(self.report, source_client=dict(realm='EU', build='1011', revision='2672068'))
+        with self.assertRaisesRegex(ValueError, 'gameVersion'):
+            promotion.require_target_identity(matching, 'eu1011')
+        promotion.require_target_identity(dict(matching, gameVersion='2.4.2.1'), 'eu1011')
 
     def test_historical_reports_without_a_target_still_pass(self):
         promotion.require_target_identity(self.report, 'eu1011')

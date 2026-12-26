@@ -62,8 +62,15 @@ class CandidateFixture(unittest.TestCase):
         self.module = sign_release.load_signature()
         self.key = Path(temp.name) / 'synthetic-release.key'
         write(self.key, SYNTHETIC_SEED.hex())
-        write(self.root / 'build_data/build_config.json',
-              json.dumps(dict(package=dict(release_root='build/releases'))))
+        # Self-contained historical fixture. Promotion verifies the run against its own client pin.
+        realm, build = TARGET[:2].upper(), TARGET[2:]
+        self.source = dict(realm=realm, build=build, revision='1')
+        config = dict(package=dict(release_root='build/releases'),
+                      game=dict(version='2.4.2.0', supported_realms=[realm], development_realms=[]),
+                      targets={TARGET: dict(realm=realm, build=build)},
+                      reference=dict(production_profiles={}, production_clients={
+                          realm: dict(build=build, revision='1', snapshot='2.4.2.1')}))
+        write(self.root / 'build_data/build_config.json', json.dumps(config))
         self.context = FakeContext(self.root)
         self.identity = dict(stable=STABLE, version=STABLE, channel='stable', commit=COMMIT, route='direct',
                              tag='v' + STABLE)
@@ -77,7 +84,7 @@ class CandidateFixture(unittest.TestCase):
                                                              gameVersion='2.4.2.0', sha256=digest)))
         write(self.output / SETUP_NAME, SETUP)
         report = dict(status='success', mode='release', profile='production', realm='NA', version=STABLE,
-                      channel='stable', gameVersion='2.4.2.0', target=TARGET, publishable=False,
+                      channel='stable', gameVersion='2.4.2.0', target=TARGET, source_client=self.source, publishable=False,
                       git=dict(commit=COMMIT, dirty=False), tools={'python': 'local'}, output=str(self.output),
                       evidence=str(self.evidence), workspace='local', logs='local', wotmod='local', canonical='local',
                       artifacts={'driftkings.wotmod': dict(size=len(WOTMOD), sha256=digest),
@@ -168,6 +175,18 @@ class FinalizeTests(CandidateFixture):
             destination = compiler.promote_run(self.root, self.run)
         self.assertEqual(destination, self.root / 'build/releases/stable' / STABLE)
         self.assertEqual((destination / 'driftkings.wotmod').read_bytes(), WOTMOD)
+
+    def test_frozen_run_cannot_be_promoted_against_another_revision(self):
+        self.sign()
+        self.finalize()
+        path = self.root / 'build_data/build_config.json'
+        config = json.loads(path.read_text())
+        config['reference']['production_clients'][self.source['realm']]['revision'] = '2'
+        write(path, json.dumps(config))
+        with mock.patch.object(sign_release, 'load_signature', return_value=self.trusted(SYNTHETIC_SEED)):
+            with self.assertRaisesRegex(ValueError, 'pinned production client'):
+                compiler.promote_run(self.root, self.run)
+        self.assertFalse((self.root / 'build/releases').exists())
 
     def test_a_second_finalization_is_refused(self):
         self.sign()

@@ -32,6 +32,7 @@ APPROVAL_PROBLEMS = ('Record decision is ', 'Record has no approver', 'Record ha
 def eligible_for_signing(report):
     """Only a successful release build from the production profile may be signed."""
     return (report.get('status') == 'success' and report.get('mode') == 'release'
+            and not report.get('development_only', False)
             and report.get('profile') == PRODUCTION_PROFILE and report.get('realm') != 'CT')
 
 

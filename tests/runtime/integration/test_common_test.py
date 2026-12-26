@@ -54,6 +54,16 @@ class CommonTestStartupTests(RuntimeTest):
         api['init']()
         self.assertEqual(calls, ['start', 'stop', 'start', 'stop'])
 
+    def test_development_only_eu_never_opens_production_transport(self):
+        api = source('core/updater/lifecycle.py', {
+            'realm': module(CURRENT_REALM='EU'),
+            'driftkings': module(VERSION='0.1.10', DEVELOPMENT_ONLY=True)})
+        service = api['LifecycleMixin']()
+        service.active = False
+        service._runtime_transport = True
+        service.start()
+        self.assertFalse(service.active)
+
     def test_common_test_does_not_start_production_updater(self):
         api = source('core/updater/lifecycle.py', {'realm': module(CURRENT_REALM='CT')})
         service = api['LifecycleMixin']()

@@ -46,7 +46,7 @@ from build_tools.publish_release import (create_release, github_json, prepare, r
 from build_tools.publication_state import eligible_for_signing
 from build_tools.sign_release import INVENTORY_SIGNATURE, LOCAL_REPORT_FIELDS, sign_folder
 from build_tools.update_release import tag_commit
-from build_tools.validate_build_data import read_json, require
+from build_tools.validate_build_data import read_json, report_target, require, target_spec
 from build_tools.validation_record import MAX_RECORD, RECORD_FOLDER, evaluate, stable_target
 
 STABLE_BRANCH = 'main'
@@ -1083,11 +1083,16 @@ def run_publish(context, args):
 def require_target_identity(report, target):
     """A build report must describe the configured target; historical reports without a target field still pass."""
     config = read_json(ROOT / 'build_data/build_config.json')
-    require(target in config.get('targets', {}), 'Unknown build target: ' + target)
+    expected = target_spec(config, target)
+    require(not expected['development_only'] and not report.get('development_only', False),
+            'Development-only target cannot be promoted: ' + target)
+    if expected['profile_key'] == target:
+        require('source_client' in report, 'Independent target requires source identity')
+    require(report.get('target', target) == target, 'Build report identifies a different target')
     if 'source_client' in report:
-        expected = config['targets'][target]
-        require((report['source_client'].get('realm'), report['source_client'].get('build')) ==
-                (expected['realm'], expected['build']), 'The build was made for another client than ' + target)
+        require(all(report['source_client'].get(k) == expected[k] for k in ('realm', 'build', 'revision')),
+                'The build was made for another client than ' + target)
+        report_target(config, report)
 
 
 def main():

@@ -17,5 +17,5 @@
 }
 .driftkings-launcher:hover .driftkings-launcher__icon { opacity: 1; filter: brightness(1.22); }
 .driftkings-launcher:active .driftkings-launcher__icon { opacity: 1; filter: brightness(.78); }
-.driftkings-launcher:disabled { background-color: transparent; background-image: none; border-color: transparent; cursor: default; }
-.driftkings-launcher:disabled .driftkings-launcher__icon { filter: grayscale(1) brightness(.75); opacity: .65; }
+.driftkings-launcher[disabled] { background-color: transparent; background-image: none; border-color: transparent; cursor: default; }
+.driftkings-launcher[disabled] .driftkings-launcher__icon { filter: grayscale(1) brightness(.75); opacity: .65; }

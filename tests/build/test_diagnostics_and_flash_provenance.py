@@ -77,7 +77,7 @@ class FlashProvenanceManifestTests(unittest.TestCase):
         ct = {item['name'] for item in read_json(SWC_DIR / 'manifest.json')['libraries']}
         present = {path.name for path in SWC_DIR.iterdir() if path.is_file()}
         known = ct | {'manifest.json'}
-        for identity in ('na999', 'na1010', 'eu1011'):
+        for identity in ('na999', 'na1010', 'eu1011', 'eu1018'):
             manifest = 'manifest.' + identity + '.json'
             expected = {item['name'] for item in read_json(SWC_DIR / manifest)['libraries']}
             family = {name for name in present if name.startswith(identity + '-')}

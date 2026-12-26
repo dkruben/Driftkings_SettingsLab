@@ -123,10 +123,11 @@ htmlcov/
 /mod/res/gui/flash/driftkingspanels.swf
 /mod/res/gui/flash/driftkingsreticle.swf
 
-# Flash libraries extracted from the installed NA client: rights not verified, never commit (see build_tools/acquire_flash_inputs.py)
+# Flash libraries extracted from installed clients: rights not verified, never commit (see build_tools/acquire_flash_inputs.py)
 flash_source/shared/swc/na999-*.swc
 flash_source/shared/swc/na1010-*.swc
 flash_source/shared/swc/eu1011-*.swc
+flash_source/shared/swc/eu1018-*.swc
 
 # Owner signing configuration on the signing machine: directory and key location, never tracked.
 /build_data/signing.local.json

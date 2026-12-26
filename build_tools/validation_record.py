@@ -18,7 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from build_tools.compiler import override_version, version_contract
-from build_tools.validate_build_data import read_json, require
+from build_tools.validate_build_data import read_json, require, target_spec
 
 RECORD_FOLDER = 'docs/releases'
 MARKER = '<!-- dk-validation-record: 1 -->'
@@ -561,6 +561,7 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     create = commands.add_parser('new', help='Write a blank record; never overwrites one')
     create.add_argument('version')
+    create.add_argument('--target', help='Build target for this record (default: legacy production version)')
     create.add_argument('--commit', required=True, help='Full commit of the published beta')
     create.add_argument('--package-sha256', required=True, help='SHA-256 of its driftkings.wotmod')
     check = commands.add_parser('check', help='Evaluate a record offline')
@@ -574,7 +575,8 @@ def main():
                 print('%s: %s' % (key, value))
             return
         require(not path.exists(), 'Refusing to overwrite ' + str(path))
-        game = read_json(ROOT / 'build_data/build_config.json')['game']['version']
+        config = read_json(ROOT / 'build_data/build_config.json')
+        game = target_spec(config, args.target)['game_version'] if args.target else config['game']['version']
         text = render(args.version, target, args.commit, game, args.package_sha256)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(text.encode('utf-8'))

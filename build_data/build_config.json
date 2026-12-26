@@ -8,6 +8,8 @@
   "targets": {
     "na1012": {"realm": "NA", "build": "1012"},
     "eu1011": {"realm": "EU", "build": "1011"},
+    "eu1018": {"realm": "EU", "build": "1018", "game_version": "2.4.2.2",
+               "revision": "2683203", "snapshot": "2.4.2.5556", "overrides": "2683553", "development_only": false},
     "asia1014": {"realm": "ASIA", "build": "1014"},
     "cn1013": {"realm": "CN", "build": "1013"},
     "ct995": {"realm": "CT", "build": "995"},
@@ -25,6 +27,82 @@
       "CN": {"build": "1013", "revision": "2672068", "snapshot": "2.4.2.5542"}
     },
     "production_profiles": {
+      "eu1018": {
+        "pinned_identity": {
+          "realm": "EU",
+          "build": "1018",
+          "revision": "2683203",
+          "snapshot": "2.4.2.5556"
+        },
+        "client_type": "SD",
+        "realm_evidence": {
+          "EU": "docs/releases/2.4.2.2-eu1018-inputs.md"
+        },
+        "reference_sha256": {
+          "sources/version.xml": "79cb8fdc719974a725d60f80f0a96cf0a2d95b1ae42745132a2fb41e0e86a307",
+          "sources/paths.xml": "ac3be107b0b65acd7277dcd97415c154b43d677a893215b38f4f715cda34fb52",
+          "sources/res/scripts/client/gui/impl/lobby/page/lobby_footer.py": "682b4b179e25fc5d4ec3721a9abc1df59967480dbd49644659f87abd64c25979",
+          "sources/res/scripts/client/frameworks/wulf/view/view.py": "d28b6c1d7854bcd1028d86f771581031804824afb63c7a35e5e251af99ac76d1",
+          "sources/res/scripts/client/gui/impl/pub/view_component.py": "84864a883568ff99920504f2d8d860fc6235219962b81005bfff69855c3efd91",
+          "sources/res/scripts/client/gui/impl/battle/random/hud.py": "fb3c3ac5bcb640b6ba829693da2aebb55b0799322537d97260c2f8cb12565c51",
+          "sources/res/scripts/client/gui/impl/lobby/hangar/random/random_hangar.py": "ed62324e948b9be220e53fb7b84c1f2a91d7b3f315ae8752ce5e4559073d4870",
+          "sources/res/scripts/client/gui/impl/lobby/hangar/presenters/user_missions_presenter.py": "36cb59f013754d940f51ea43935fe8e2152fe2e1241ccab21bd52fe8e2581113",
+          "sources/res/scripts/client/gui/Scaleform/daapi/view/meta/PlayersPanelMeta.py": "12be6a0011934433900e4c687f5836c2bd578b2b5e4822050c68cb6a15440422",
+          "sources/res/scripts/client/gui/Scaleform/framework/package_layout.py": "d0826d8514107d723037006e65cc3d94835e9ee9722d51a405d358e9cd34e35a"
+        },
+        "reference_python_lf": [
+          "sources/res/scripts/client/gui/impl/lobby/page/lobby_footer.py",
+          "sources/res/scripts/client/frameworks/wulf/view/view.py",
+          "sources/res/scripts/client/gui/impl/pub/view_component.py",
+          "sources/res/scripts/client/gui/impl/battle/random/hud.py",
+          "sources/res/scripts/client/gui/impl/lobby/hangar/random/random_hangar.py",
+          "sources/res/scripts/client/gui/impl/lobby/hangar/presenters/user_missions_presenter.py",
+          "sources/res/scripts/client/gui/Scaleform/daapi/view/meta/PlayersPanelMeta.py",
+          "sources/res/scripts/client/gui/Scaleform/framework/package_layout.py"
+        ],
+        "generators": {
+          "crew_barracks_bridge": "build_data/patches/production/crew_barracks_bridge.eu1018.json",
+          "native_document_footerlauncher_0": "build_data/patches/production/native_document_footerlauncher_0.eu1018.json",
+          "native_document_profileratings_0": "build_data/patches/production/native_document_profileratings_0.eu1018.json",
+          "native_document_crewdetails_0": "build_data/patches/production/native_document_crewdetails_0.eu1018.json",
+          "native_document_crewdetails_1": "build_data/patches/production/native_document_crewdetails_1.eu1018.json",
+          "native_document_crewdetails_2": "build_data/patches/production/native_document_crewdetails_2.eu1018.json",
+          "native_document_crewdetails_3": "build_data/patches/production/native_document_crewdetails_3.eu1018.json",
+          "native_document_hangarheaderoptions_0": "build_data/patches/production/native_document_hangarheaderoptions_0.eu1018.json",
+          "native_document_marksonguntechtree_0": "build_data/patches/production/native_document_marksonguntechtree_0.eu1018.json",
+          "native_document_ratingplayers_0": "build_data/patches/production/native_document_ratingplayers_0.eu1018.json",
+          "battle_flash": "flash_source/shared/swc/manifest.eu1018.json",
+          "panels_flash": "flash_source/shared/swc/manifest.eu1018.json",
+          "reticle_flash": "flash_source/shared/swc/manifest.eu1018.json",
+          "vehicle_markers_flash": "flash_source/vehicle_markers/native-lock.eu1018.json",
+          "carousel_bridge": "build_data/patches/production/carousel_bridge.eu1018.json",
+          "crew_tooltip_bridge": "build_data/patches/production/crew_tooltip_bridge.eu1018.json",
+          "battleinfo_native": "build_data/patches/production/battleinfo_native.eu1018.json"
+        },
+        "manifest_sha256": {
+          "build_data/patches/production/battleinfo_native.eu1018.json": "04b1a3842efee85340f4e029f7459414983e85d8cbb1c80164aeb84d8042ae24",
+          "build_data/patches/production/carousel_bridge.eu1018.json": "d1cf4882424047ce18a61579c315f6e6f0caf0ebfcfd54bcfbd9267e16c43490",
+          "build_data/patches/production/crew_barracks_bridge.eu1018.json": "a7c3dadfe2da9fcf17c0b208d767ca9b008ff21c85a5b1c9ad5bfe79829cb489",
+          "build_data/patches/production/crew_tooltip_bridge.eu1018.json": "468244766cac5e75f8e5e2dbcaa067e56975f65a86c2c9adfc430fa8d09a1b07",
+          "build_data/patches/production/native_document_crewdetails_0.eu1018.json": "7f6a230fc0f4528a9d1b24c7fb0745c703e1461b12fe54d0df657e116bfc3295",
+          "build_data/patches/production/native_document_crewdetails_1.eu1018.json": "9218e2e58bdcb5e99a10246bad41d205c5d7299aeac47a0544cedc429d4bf6e1",
+          "build_data/patches/production/native_document_crewdetails_2.eu1018.json": "bff344d31b5aad7c9b4b3581b185127630e36a1b2573a8513efdfae270ae4ccc",
+          "build_data/patches/production/native_document_crewdetails_3.eu1018.json": "f3a8f483172e5106a9848fd84ea285780dae6ff3b4489275bfd1c56fd78b0beb",
+          "build_data/patches/production/native_document_footerlauncher_0.eu1018.json": "c7956ba6244fbc87c45ce1696503dbbc9969dcb374f467a79fd2ca393e25fc18",
+          "build_data/patches/production/native_document_hangarheaderoptions_0.eu1018.json": "47edd1e8cdc998237821bed345b96fb6f91fffc03a9549a24fecc6dfdb910f06",
+          "build_data/patches/production/native_document_marksonguntechtree_0.eu1018.json": "cb6893a91c7757949855c8221065e69783c82c7949ec931615ed97ef7fe40119",
+          "build_data/patches/production/native_document_profileratings_0.eu1018.json": "f6f9746d714da62c97722e9fc8441fb283da09ca4bfb240d71524878c95dbe09",
+          "build_data/patches/production/native_document_ratingplayers_0.eu1018.json": "4ea4b08e73090c61ff0b114a0c22722c8176554185bc866039a7e3f56a40d37f",
+          "flash_source/shared/swc/manifest.eu1018.json": "0ae3ca3eb4fec8361fa5cfd9828d896d08c8410cf53ebfe162edcad15c031339",
+          "flash_source/vehicle_markers/native-lock.eu1018.json": "b5ea633a02d0b4d61010302861c61a91f77dced02b63ca9353ea9262c24e0f57"
+        },
+        "gameface_chunks": {
+          "gui/gameface/_dist/production/mono/hangar/chunks/lib.js": "998df897aa1341c7ca1917feb4af71b0e654b72e698074d036eac781ded28337",
+          "gui/gameface/_dist/production/mono/hangar/chunks/rolldown-runtime.js": "55145894ae53e3b9862b73a794c8df6ca96e6766497d00f7449994b875eefd01",
+          "gui/gameface/_dist/production/mono/post_battle/chunks/lib.js": "35768fddb73c4ebf0918bcdf25cb6bc6389c053e99a15590ab18e55b98c18a8f",
+          "gui/gameface/_dist/production/mono/post_battle/chunks/rolldown-runtime.js": "55145894ae53e3b9862b73a794c8df6ca96e6766497d00f7449994b875eefd01"
+        }
+      },
       "ASIA": {
         "alias_of": "EU",
         "reference_sha256_overrides": {
