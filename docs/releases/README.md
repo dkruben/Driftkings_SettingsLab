@@ -5,7 +5,7 @@ This is the human guide for the release gates. The full technical reference is [
 ## Principles
 
 - The compiler target identifies the source client. In new build reports, `runtime_realms` describes distribution policy and `evidence_realms` describes reviewed inputs. Only the validation record states which clients were tested. Never turn a distribution entry into a regional result.
-- The 0.1.11 installer is immutable and EU-only. Keep its original regional decisions. A later shared package requires its own regional decisions and the same protected approval. The existing schema 2 updater has no regional routing. Resolve known native incompatibilities before offering a shared update.
+- The 0.1.11 installer is immutable and EU-only. Keep its original regional decisions. The [0.1.12 international release](0.1.12-validation.md) has its own regional decisions and protected approval. Each subsequent release requires independent review. The existing schema 2 updater has no regional routing. Resolve known native incompatibilities before offering a shared update.
 
 - **A stable is built from its own committed version.** Promotion never renames a beta. The stable is compiled again, has its own artifact names and manifest, and receives a new signature.
 - **A beta is optional.** A stable can be published directly. A beta-backed stable is used when a beta was published and tested. The two routes are distinct artifacts when their versions differ.

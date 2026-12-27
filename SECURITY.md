@@ -1,13 +1,13 @@
 # Security policy
 
-The latest stable is `0.1.11`. Version `0.1.12` is in preparation for compatible WoT `2.4.2.2` clients in EU, NA, ASIA and CN. Include the exact package SHA-256 and realm when reporting an issue with a candidate.
+The latest release is [0.1.12 Stable](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.12) for compatible World of Tanks 2.4.2.2 clients in EU, NA, ASIA/SEA and CN. Include the exact package SHA-256 and client region when reporting an issue.
 
 ## Supported versions
 
 | Version | Channel | Supported |
 | --- | --- | --- |
-| 0.1.12 | Stable in preparation | Not published |
-| 0.1.11 | Stable | Latest published release |
+| 0.1.12 | Stable | Latest published release |
+| 0.1.11 | Stable | Historical release |
 | 0.1.10 | Stable | Historical release |
 | 0.1.9 | Stable | Historical release |
 | 0.1.8 | Stable | Historical release |

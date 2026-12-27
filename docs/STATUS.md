@@ -1,8 +1,8 @@
 # Project status
 
-[0.1.11 Stable](releases/0.1.11-validation.md) is the public release for World of Tanks 2.4.2.2. Its Windows installer accepts EU clients only. See the [compatibility table](../README.md#supported-regions) for regional coverage.
+[0.1.12 Stable](releases/0.1.12-validation.md) was published on 27 December 2026 for World of Tanks 2.4.2.2. The [international package](../README.md#supported-regions) supports compatible EU, NA, ASIA/SEA and CN clients. The 0.1.11 installer was EU-only.
 
-The 0.1.12 Stable candidate is in development. On WoT 2.4.2.2 the 25 selected native UI files match across EU #1018, NA #1020, ASIA #1017 and CN #1019. These file comparisons and simulated installations do not verify gameplay. The [architecture reference](AI_CONTEXT.md) describes the build and validation process.
+All 25 selected UI inputs matched across EU #1018, NA #1020, ASIA #1017 and CN #1019. The EU manual checks were waived. The other three regions had source verification. The signed 0.1.11 upgrade, rollback and retry passed in isolation. Post-publication checks used the actual GitHub responses with the packaged updater modules. Gameplay and in-game update checks remain untested. See the [architecture reference](AI_CONTEXT.md) for details.
 
 ## Historical snapshot from the 0.1.7 release cycle
 

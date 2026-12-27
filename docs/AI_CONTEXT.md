@@ -7,10 +7,11 @@ This document covers the runtime, build inputs, validation and release process. 
 - **Purpose:** an interface modpack for World of Tanks: battle, hangar and aiming enhancements, vehicle markers and one settings panel.
 - **Repository:** `https://github.com/dkruben/Driftkings_SettingsLab` (GPL-3.0). Run commands at the root of the local checkout.
 - **Technologies:** client runtime in Python 2.7; build tooling in Python 3; Flash/ActionScript 3 libraries; Gameface UI in ES5 JavaScript (tests with Node 20); installer in Inno Setup 6.7.1 with a small C# helper.
-- **Public release** [0.1.11 Stable](releases/0.1.11-validation.md) for WoT 2.4.2.2. The signed installer accepts EU only. The EU waiver and other regions' scope decisions belong to this version.
+- **Public release** [0.1.12 Stable](releases/0.1.12-validation.md) for WoT 2.4.2.2. One package supports compatible EU, NA, ASIA/SEA and CN clients. EU received an owner waiver. NA, ASIA and CN received source verification. K2 was accepted for the isolated signed upgrade only.
+- **Historical release** [0.1.11 Stable](releases/0.1.11-validation.md) for WoT 2.4.2.2. Its Windows installer accepted EU only. The EU waiver and other regions' scope decisions belong to this version.
 - **Historical release** [0.1.10 stable](releases/0.1.10-validation.md) for WoT 2.4.2.1.
 - **Historical release** **0.1.9 stable** (`v0.1.9`, commit `14eade6e`) for World of Tanks **2.4.2.1**, published 2026-12-02 through the protected gate. Record `docs/releases/0.1.9-validation.md`: EU, ASIA and CN `SOURCE VERIFIED`; NA `OWNER WAIVER`; K2 `FIXED`. Earlier releases (0.1.7, 0.1.8) are historical.
-- **Development** 0.1.12 regional policy work uses EU SD 2.4.2.2 #1018 as the input reference. Version preparation, signing and publication are separate steps. See section 7.
+- **Build inputs** The 0.1.12 build used EU SD 2.4.2.2 #1018. This target does not restrict distribution to EU. Version preparation, signing and publication are separate steps. See section 7.
 
 ## 2. Approved architecture
 

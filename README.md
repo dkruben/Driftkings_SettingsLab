@@ -1,17 +1,13 @@
 # Driftkings SettingsLab for World of Tanks
 
-Driftkings SettingsLab is a customizable, multi-regional interface modpack for World of Tanks.
+Customize your hangar, reticles, vehicle markers and battle statistics from one settings panel. Save profiles for different play styles and switch individual features on or off.
 
-Designed for EU, NA, ASIA and CN clients running compatible game versions.
-
-**RU/Lesta clients are not supported.** Regional testing coverage may vary between releases.
-
-Customize your hangar, aiming reticles, vehicle markers and battle statistics from one settings panel. Save profiles for different play styles and switch individual features on or off.
+**One package for EU, NA, ASIA/SEA and CN** on compatible World of Tanks clients. RU, PT_RU and Lesta are unsupported. Common Test uses separate development builds.
 
 [![Latest release](https://img.shields.io/github/v/release/dkruben/Driftkings_SettingsLab?label=Latest%20release)](https://github.com/dkruben/Driftkings_SettingsLab/releases/latest)
-[![0.1.11 Stable](https://img.shields.io/badge/0.1.11-Stable-brightgreen)](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.11)
+[![0.1.12 Stable](https://img.shields.io/badge/0.1.12-Stable-brightgreen)](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.12)
 [![World of Tanks 2.4.2.2](https://img.shields.io/badge/World_of_Tanks-2.4.2.2-red)](#compatibility)
-[![Project regions](https://img.shields.io/badge/Regions-EU_%C2%B7_NA_%C2%B7_ASIA_%C2%B7_CN-blue)](#supported-regions)
+[![Project regions](https://img.shields.io/badge/Regions-EU_%C2%B7_NA_%C2%B7_ASIA%2FSEA_%C2%B7_CN-blue)](#supported-regions)
 [![Discord](https://img.shields.io/badge/Discord-Community-5865F2)](https://discord.gg/k2Stjv5fS5)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-green)](licence)
 
@@ -19,17 +15,19 @@ Customize your hangar, aiming reticles, vehicle markers and battle statistics fr
 
 ## Download
 
-**[0.1.11 Stable](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.11)** is the latest public release for World of Tanks **2.4.2.2**.
-
-> **Current installer limitation** — The 0.1.11 Windows installer accepts EU clients only. This includes the installer inside the Setup ZIP. The [0.1.12 Stable candidate](#0112-stable-candidate) is in development. There is no public 0.1.12 download. Check the [compatibility table](#supported-regions) before choosing a download.
+**[0.1.12 Stable](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.12)** is the latest public release for World of Tanks **2.4.2.2**.
 
 | Download | When to use it |
 | --- | --- |
-| [Windows installer](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/Driftkings-0.1.11-WoT-2.4.2.2-Setup.exe) | Recommended for an EU installation or update. |
-| [Manual ZIP](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/Driftkings-0.1.11-WoT-2.4.2.2.zip) | Install the WOTMOD yourself. The archive includes the default settings for new installations. |
-| [WOTMOD only](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/driftkings.wotmod) | For existing installations with a compatible game version and saved settings. |
+| [Windows installer](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.12/Driftkings-0.1.12-WoT-2.4.2.2-Setup.exe) | For a new installation or an upgrade on Windows. Confirm the correct game folder. |
+| [Manual ZIP](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.12/Driftkings-0.1.12-WoT-2.4.2.2.zip) | Install the WOTMOD yourself. The archive includes the default settings for new installations. |
+| [WOTMOD only](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.12/driftkings.wotmod) | For existing installations with a compatible game version and saved settings. |
 
-[SHA-256 checksums](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/SHA256SUMS.txt) · [Detached signature](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/SHA256SUMS.txt.sig) · [All releases](https://github.com/dkruben/Driftkings_SettingsLab/releases)
+[SHA-256 checksums](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.12/SHA256SUMS.txt) · [Detached signature](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.12/SHA256SUMS.txt.sig) · [All releases](https://github.com/dkruben/Driftkings_SettingsLab/releases)
+
+### Verify a download
+
+Use `Get-FileHash -Algorithm SHA256` in PowerShell with the path to your download and compare the result with the linked checksums. The project signs the checksum list and the update manifest with Ed25519. The Windows executable does not carry an Authenticode signature. See the [security policy](SECURITY.md) for details.
 
 ## What it offers
 
@@ -50,30 +48,30 @@ Display the client and server reticles together while keeping your native server
 
 ### Supported regions
 
-The project targets four production regions. Support describes the intended audience. The coverage column records what was checked for this release. The installer column below describes the **published 0.1.11** installer. A matching game version alone cannot establish compatibility with regional interface files.
+The 0.1.12 installer checks the game version and region. SEA is treated as ASIA. Regional evidence applies to the specific builds listed below.
 
-| Client | Project support | 0.1.11 installer | Coverage and limitations |
-| --- | --- | --- | --- |
-| EU | Supported | Accepted | EU SD 2.4.2.2 #1018 supplied the build inputs. The owner waived further gameplay tests. |
-| NA | Supported | Rejected | Outside the 0.1.11 validation scope. Compatibility with the current build remains unverified. |
-| ASIA / SEA | Supported | Rejected | SEA is the historical name for ASIA. Outside the 0.1.11 validation scope. |
-| CN | Supported | Rejected | Outside the 0.1.11 validation scope. Online player statistics are unavailable. |
-| RU / Lesta (Мир танков) | Unsupported | Rejected | No official Driftkings installation or update support. |
-| Common Test (CT) | Development only | Rejected | Use a matching test build. Production updates are disabled. |
+| Client | Installer | Coverage and limitations |
+| --- | --- | --- |
+| EU #1018 | Accepted | Build inputs and selected UI resources checked. |
+| NA #1020 | Accepted | Source and selected UI resources checked. |
+| ASIA #1017 / SEA | Accepted | Source and selected UI resources checked. |
+| CN #1019 | Accepted | Source and selected UI resources checked. Online player ratings are unavailable. |
+| RU / PT_RU / Lesta | Rejected | Unsupported. |
+| Common Test | Rejected | Separate development builds only. |
 
-The client region is independent of the interface language. For example, an EU client in Russian or Chinese remains an EU client.
+The client region is independent of the interface language.
 
-### Tested environments
+### Resource compatibility
 
-The [0.1.11 validation record](docs/releases/0.1.11-validation.md) covers the EU reference, automated tests and an isolated update from 0.1.10. Windows Sandbox tests used simulated game folders. The owner accepted the remaining EU gameplay risk. No in-game result is claimed for the signed package.
+For World of Tanks 2.4.2.2, we compared EU #1018, NA #1020, ASIA #1017 and CN #1019. All 25 selected interface files matched byte for byte across the four builds (13 Gameface resources, four shared JavaScript chunks and eight Flash movies). This comparison covers those files and builds only. It does not establish in-game behaviour or regional service availability.
 
-### Current release limitations
+### Validation scope
 
-The 0.1.11 WOTMOD recognizes EU, NA, ASIA and CN at startup. Its Windows installer has a narrower region check. A manual copy does not establish that the native interface, markers or reticles will work on a particular regional build. The older loader also lacks the SEA alias. If your client is outside the tested scope, wait for a release with evidence for your build.
+The [0.1.12 validation record](docs/releases/0.1.12-validation.md) documents a manual test waiver for EU and source verification for NA, ASIA and CN. We tested the installer in Windows Sandbox and exercised the signed upgrade, rollback and retry in isolated folders. After publication, isolated tests also checked the packaged updater against real GitHub responses. Gameplay, regional services and in-game update behaviour remain unverified for this release.
 
 ### Historical validation
 
-[0.1.10](docs/releases/0.1.10-validation.md) and [0.1.9](docs/releases/0.1.9-validation.md) targeted 2.4.2.1. Version 0.1.8 targeted 2.4.2.0. These results belong to those builds only.
+The [0.1.11 installer](docs/releases/0.1.11-validation.md) accepted EU only. [0.1.10](docs/releases/0.1.10-validation.md) and [0.1.9](docs/releases/0.1.9-validation.md) targeted 2.4.2.1. Version 0.1.8 targeted 2.4.2.0. These results belong to those builds only.
 
 | 0.1.9 client | Evidence at the time |
 | --- | --- |
@@ -87,9 +85,9 @@ Use a compatible World of Tanks client on Windows. The installer and the in-game
 
 Close World of Tanks, check the region and version, and back up `mods/configs/driftkings` before updating. If you have several clients, select the folder for the intended installation. Do not move an older WOTMOD into a newer game version folder.
 
-### Option 1 – Windows installer (EU only in 0.1.11)
+### Option 1 – Windows installer
 
-1. Download and run the [0.1.11 Windows installer](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/Driftkings-0.1.11-WoT-2.4.2.2-Setup.exe).
+1. Download and run the [0.1.12 Windows installer](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.12/Driftkings-0.1.12-WoT-2.4.2.2-Setup.exe).
 2. Choose your language and confirm the game folder (the one that contains `version.xml`).
 3. Pick **Recommended**, **Complete** or **Custom** and choose the components to enable.
 4. Start the game and open **Driftkings settings** from the launcher in the hangar footer.
@@ -98,22 +96,26 @@ The installer keeps your existing settings when you reinstall. To choose the com
 
 ### Option 2 – Manual installation
 
-1. Download the [0.1.11 manual ZIP](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.11/Driftkings-0.1.11-WoT-2.4.2.2.zip).
+1. Download the [0.1.12 manual ZIP](https://github.com/dkruben/Driftkings_SettingsLab/releases/download/v0.1.12/Driftkings-0.1.12-WoT-2.4.2.2.zip).
 2. Extract its `mods` folder into the game folder and merge it with the existing one.
-3. **New installation only** — extract the included `Driftkings-defaults.zip` into the game folder. When updating, skip this step to keep your settings in `mods/configs/driftkings`.
+3. **For new installations only**, extract the included `Driftkings-defaults.zip` into the game folder. When updating, skip this step to keep your settings in `mods/configs/driftkings`.
 4. Start the game and open **Driftkings settings** from the launcher in the hangar footer.
 
 Check that you have one active copy at `mods/2.4.2.2/driftkings.wotmod`. Keep your personal settings when replacing the package.
 
-### Updating
+### Automatic updates
 
-The updater needs access to GitHub. It verifies the signed manifest, game version, download size and SHA-256. Confirm installation in the settings panel and close the game so the helper can apply the update. Settings remain in `mods/configs/driftkings`.
+Select the stable channel in the settings panel. The updater needs access to GitHub. It verifies the signed manifest, game version, download size and SHA-256. Confirm installation in the settings panel and close the game so the helper can apply the update. Settings remain in `mods/configs/driftkings`.
 
-An older copy may miss an update if its loader cannot recognize your region (for example, SEA) or if a game update has moved the active mods folder. In that case, or if GitHub is unreachable in the game, use a matching download from the [release page](https://github.com/dkruben/Driftkings_SettingsLab/releases). Never change the client region or rename game folders to force an installation.
+### Upgrading from 0.1.11
+
+If 0.1.11 already starts on your compatible EU, NA, ASIA or CN client, check for updates in the settings panel. For a fresh installation use the 0.1.12 installer.
+
+**SEA users** can use the updater when the client reports ASIA to the mod. If it reports the literal code SEA, the 0.1.11 loader cannot start. In that case install 0.1.12 once with the new Windows installer or the manual ZIP. Version 0.1.12 recognizes both codes. Use the same fallback if the previous mod does not load or GitHub is inaccessible in the game. Never change the game region or rename game folders to force an update.
 
 ## Settings, profiles and updates
 
-The settings panel includes profiles, themes, UI scale, translations and update channels. Marker changes can be previewed on a tank before you apply them. Select the **stable** channel for public releases, or **beta** to receive prerelease updates.
+Use the settings panel to save profiles, change themes, adjust UI scale and choose a language. Marker changes can be previewed on a tank before you apply them. Select the **stable** channel for public releases, or **beta** to receive prerelease updates.
 
 Custom images and sounds go in `mods/configs/driftkings/images/` and `mods/configs/driftkings/sixthsense/`. Uninstalling keeps these folders.
 
@@ -139,17 +141,15 @@ Anonymous usage statistics are **off by default**. When you turn them on, the mo
 
 In-game text is available in 18 languages: Chinese (Simplified and Traditional), Czech, German, English, Spanish, French, Hungarian, Italian, Japanese, Korean, Polish, Portuguese, Russian, Thai, Turkish, Ukrainian and Vietnamese. English is the fallback. The installer has its own language selection. Translation corrections are welcome on [Discord](https://discord.gg/k2Stjv5fS5).
 
-## 0.1.12 Stable candidate
+## What's new in 0.1.12
 
-**In development. The latest published version is still 0.1.11.**
+[Stable release](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.12) · 27 December 2026
 
 - One package now targets compatible EU, NA, ASIA and CN clients. The installer checks the game version and region and recognizes SEA as ASIA.
 - Startup checks distinguish the client region from the display language. Unknown clients, RU/Lesta and malformed region settings are rejected. Common Test remains separate.
 - The Windows update helper checks the destination again before replacing the mod. Existing settings and profiles are preserved.
 - Regional services use consistent account and server identifiers. CN player ratings stay disabled without falling back to another region.
 - Updated development dependencies for JavaScript tooling and added regression tests for region detection and update safety.
-
-For World of Tanks 2.4.2.2, we compared EU #1018, NA #1020, ASIA #1017 and CN #1019. All 25 selected interface files matched byte for byte across the four builds (13 Gameface resources, four shared JavaScript chunks and eight Flash movies). This comparison covers those files and builds only. It does not establish in-game behaviour or regional service availability. The development build uses EU #1018 inputs. Installer checks used simulated clients and an inert payload in Windows Sandbox. Live gameplay testing is pending.
 
 ## What's new in 0.1.11
 
