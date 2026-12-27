@@ -195,6 +195,8 @@ begin
     Doc.setProperty('ProhibitDTD', True);
     Doc.setProperty('MaxXMLSize', 1);
     if not Doc.load(AddBackslash(Folder) + 'version.xml') then Exit;
+    // Flattening child elements could turn malformed markup into a supported identity.
+    if Doc.selectNodes('/version.xml/version/* | /version.xml/meta/realm/*').length <> 0 then Exit;
     Nodes := Doc.selectNodes('/version.xml/version');
     if Nodes.length <> 1 then Exit;
     Node := Doc.selectSingleNode('/version.xml/version');
@@ -204,7 +206,10 @@ begin
     if Nodes.length <> 1 then Exit;
     Node := Doc.selectSingleNode('/version.xml/meta/realm');
     Realm := Node.text;
-    Realm := Uppercase(Trim(Realm));
+    Realm := Trim(Realm);
+    for I := 1 to Length(Realm) do
+      if Ord(Realm[I]) > 127 then Exit;
+    Realm := Uppercase(Realm);
   except
     Exit;
   end;

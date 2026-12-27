@@ -1,13 +1,14 @@
 # Security policy
 
-The latest stable is `0.1.10`. Version `0.1.11` is in preparation for WoT EU `2.4.2.2` build 1018. Include the exact package SHA-256 and realm when reporting an issue with a candidate.
+The latest stable is `0.1.11`. Version `0.1.12` is in preparation for compatible WoT `2.4.2.2` clients in EU, NA, ASIA and CN. Include the exact package SHA-256 and realm when reporting an issue with a candidate.
 
 ## Supported versions
 
 | Version | Channel | Supported |
 | --- | --- | --- |
-| 0.1.11 | Stable in preparation | Not published |
-| 0.1.10 | Stable | Latest published release |
+| 0.1.12 | Stable in preparation | Not published |
+| 0.1.11 | Stable | Latest published release |
+| 0.1.10 | Stable | Historical release |
 | 0.1.9 | Stable | Historical release |
 | 0.1.8 | Stable | Historical release |
 | 0.1.8-beta.24 | Development candidate | Not published |
@@ -33,4 +34,4 @@ Include the mod version, game version and region, the steps to reproduce and the
 
 The in-game updater only installs releases whose `release.json` manifest carries a valid Ed25519 signature from a key built into the mod. The manifest pins the package size and SHA-256, and the download is checked against both before installation. A release without a valid signature is rejected. Clients older than this check must update once manually to receive it.
 
-Stable releases promoted through this process are rebuilt and signed anew from an approved beta, and carry a `promotion.json` asset naming the source commit, the beta and the validation record. Stable `0.1.5` and older predate it; see [docs/releases/README.md](docs/releases/README.md).
+A stable release can follow a beta or go directly through the stable workflow. Each stable has its own build, signature and validation record. The `promotion.json` asset identifies the source commit and validation evidence. Stable `0.1.5` and older predate it; see [docs/releases/README.md](docs/releases/README.md).

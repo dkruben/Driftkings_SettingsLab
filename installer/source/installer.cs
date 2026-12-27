@@ -170,7 +170,11 @@ internal static partial class Installer
         var regions = document.SelectNodes("/version.xml/meta/realm");
         var versions = document.SelectNodes("/version.xml/version");
         Require(regions.Count == 1 && versions.Count == 1, "Missing or ambiguous client identity");
-        string realm = regions[0].InnerText.Trim().ToUpperInvariant();
+        Require(document.SelectNodes("/version.xml/version/* | /version.xml/meta/realm/*").Count == 0,
+                "Invalid client identity markup");
+        string realm = regions[0].InnerText.Trim();
+        Require(Regex.IsMatch(realm, "^[A-Za-z]+$"), "Invalid client region");
+        realm = realm.ToUpperInvariant();
         if (realm == "SEA") realm = "ASIA";
         using (var data = Assembly.GetExecutingAssembly().GetManifestResourceStream("Driftkings.ProductionRealms"))
         using (var policy = new StreamReader(data, Encoding.ASCII))

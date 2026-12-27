@@ -39,6 +39,16 @@ class DiscoveryContractTests(unittest.TestCase):
         self.assertIn("ExpandConstant('{param:DIR|}') = ''", self.code)
         self.assertIn('CompareText(Installations[I], Root) = 0', self.code)
 
+    def test_destination_readers_reject_markup_and_non_ascii_before_case_conversion(self):
+        reader = self.code.split('function ReadClient', 1)[1].split('function ExplicitDestination', 1)[0]
+        helper = (ROOT / 'installer/source/installer.cs').read_text(encoding='utf-8-sig')
+        helper = helper.split('static void CheckDestination', 1)[1].split('static void ', 1)[0]
+        for code in (reader, helper):
+            self.assertIn('/version.xml/version/* | /version.xml/meta/realm/*', code)
+        self.assertLess(reader.index('Ord(Realm[I]) > 127'), reader.index("if Realm = 'SEA'"))
+        self.assertNotIn('Uppercase(Trim(Realm))', reader)
+        self.assertLess(helper.index('^[A-Za-z]+'), helper.index('ToUpperInvariant()'))
+
     def test_only_structural_identity_is_used_and_unknown_regions_fail_closed(self):
         reader = self.code.split('function ReadClient', 1)[1].split('function ExplicitDestination', 1)[0]
         self.assertIn("Doc.setProperty('ProhibitDTD', True)", reader)

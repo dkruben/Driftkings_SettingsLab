@@ -133,6 +133,31 @@ class CommonTestStartupTests(RuntimeTest):
             self.assertEqual(service.foreign(record), foreign)
             self.assertEqual(record, {'realm': 'SEA'})
 
+    def test_invalid_package_policy_cannot_authorize_unknown_realms_or_updates(self):
+        accepts = self.load('regions').accepts
+        version = 'v.2.4.2.2 #1018'
+        candidate = package()
+        for code in ('RU', 'PT_RU', 'LESTA', 'UNKNOWN'):
+            candidate.RUNTIME_REALMS = ('EU', code)
+            self.assertFalse(accepts(candidate, code, version), code)
+            self.assertFalse(accepts(candidate, code, version, updates=True), code)
+        for policy in (None, 'EU', {'EU': True}, ('EU', 'CT'), ('EU', 'RU')):
+            candidate.RUNTIME_REALMS = policy
+            self.assertFalse(accepts(candidate, 'EU', version), policy)
+        candidate = package(ct=True)
+        candidate.DEVELOPMENT_ONLY = 'False'
+        self.assertFalse(accepts(candidate, 'CT', 'v.2.4.2.2 Common Test #996'))
+
+    def test_ascii_realm_alias_and_strict_client_version_format(self):
+        regions = self.load('regions')
+        for raw, code in ((u' sea ', 'ASIA'), ('aSiA', 'ASIA'), ('eu', 'EU'), ('NA', 'NA'), (' cn ', 'CN')):
+            self.assertEqual(regions.canonical_realm(raw), code)
+            self.assertTrue(regions.accepts(package(), raw, u' v.2.4.2.2 #1018\t'))
+        for code in (u'a\u017fia', u'\u017fea', 'en', 'zh_CN', 'E', 12, None):
+            self.assertFalse(regions.accepts(package(), code, 'v.2.4.2.2 #1018'))
+        for value in ('2.4.2.2 #1018', 'V.2.4.2.2 #1018', 'v.2.4.2.2  #1018', 'v.2.4.2.2 #1018 extra'):
+            self.assertFalse(regions.accepts(package(), 'EU', value))
+
     def test_dev_and_ct_packages_cannot_use_production_updates(self):
         accepts = self.load('regions').accepts
         for code in ('EU', 'NA', 'CN', 'SEA', 'ASIA'):

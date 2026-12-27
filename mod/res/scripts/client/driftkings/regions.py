@@ -9,17 +9,27 @@ except NameError:
 
 
 def canonical_realm(value):
-    code = value.strip().upper() if isinstance(value, _TEXT) else ''
+    if not isinstance(value, _TEXT):
+        return ''
+    code = value.strip()
+    # Unicode uppercasing can turn a non-ASCII lookalike into a valid realm.
+    if any(ord(char) > 127 for char in code):
+        return ''
+    code = code.upper()
     return 'ASIA' if code == 'SEA' else code
 
 
 def accepts(package, realm, version, updates=False):
     """Check identity before importing Core or creating a network transport."""
     code = canonical_realm(realm)
-    if not code or code not in getattr(package, 'RUNTIME_REALMS', ()):
-        return False
+    realms = getattr(package, 'RUNTIME_REALMS', ())
     development = getattr(package, 'DEVELOPMENT_ONLY', False)
-    if (updates and development) or (code == 'CT' and (updates or not development)):
+    if not isinstance(realms, tuple) or not isinstance(development, bool):
+        return False
+    if updates and development:
+        return False
+    allowed = ('CT',) if development and code == 'CT' else ('EU', 'NA', 'ASIA', 'CN')
+    if code not in realms or any(item not in allowed for item in realms):
         return False
     if not isinstance(version, _TEXT):
         return False

@@ -1,8 +1,12 @@
 # Driftkings SettingsLab for World of Tanks
 
-Customize your hangar, aiming reticles, vehicle markers and battle statistics from one settings panel. Save profiles for different play styles and switch individual features on or off.
+Driftkings SettingsLab is a customizable, multi-regional interface modpack for World of Tanks.
 
-Driftkings SettingsLab is designed for the official World of Tanks clients in **EU, NA, ASIA and CN**. Regional testing coverage varies by release. **RU/Lesta clients are unsupported.**
+Designed for EU, NA, ASIA and CN clients running compatible game versions.
+
+**RU/Lesta clients are not supported.** Regional testing coverage may vary between releases.
+
+Customize your hangar, aiming reticles, vehicle markers and battle statistics from one settings panel. Save profiles for different play styles and switch individual features on or off.
 
 [![Latest release](https://img.shields.io/github/v/release/dkruben/Driftkings_SettingsLab?label=Latest%20release)](https://github.com/dkruben/Driftkings_SettingsLab/releases/latest)
 [![0.1.11 Stable](https://img.shields.io/badge/0.1.11-Stable-brightgreen)](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.11)
@@ -17,7 +21,7 @@ Driftkings SettingsLab is designed for the official World of Tanks clients in **
 
 **[0.1.11 Stable](https://github.com/dkruben/Driftkings_SettingsLab/releases/tag/v0.1.11)** is the latest public release for World of Tanks **2.4.2.2**.
 
-> **Current installer limitation** — The 0.1.11 Windows installer accepts EU clients only. This includes the installer inside the Setup ZIP. The [regional changes planned for 0.1.12](#planned-for-0112) are still in development. Check the [compatibility table](#supported-regions) before choosing a download.
+> **Current installer limitation** — The 0.1.11 Windows installer accepts EU clients only. This includes the installer inside the Setup ZIP. The [0.1.12 Stable candidate](#0112-stable-candidate) is in development. There is no public 0.1.12 download. Check the [compatibility table](#supported-regions) before choosing a download.
 
 | Download | When to use it |
 | --- | --- |
@@ -79,6 +83,8 @@ The 0.1.11 WOTMOD recognizes EU, NA, ASIA and CN at startup. Its Windows install
 
 ## Installation
 
+Use a compatible World of Tanks client on Windows. The installer and the in-game update helper require Windows. For a manual installation, the WOTMOD and the supplied defaults are sufficient. Check the [signed checksums](#download) before installing.
+
 Close World of Tanks, check the region and version, and back up `mods/configs/driftkings` before updating. If you have several clients, select the folder for the intended installation. Do not move an older WOTMOD into a newer game version folder.
 
 ### Option 1 – Windows installer (EU only in 0.1.11)
@@ -103,7 +109,7 @@ Check that you have one active copy at `mods/2.4.2.2/driftkings.wotmod`. Keep yo
 
 The updater needs access to GitHub. It verifies the signed manifest, game version, download size and SHA-256. Confirm installation in the settings panel and close the game so the helper can apply the update. Settings remain in `mods/configs/driftkings`.
 
-If the service is unreachable, use a matching download from the [release page](https://github.com/dkruben/Driftkings_SettingsLab/releases). Never change the client region or rename game folders to force an installation.
+An older copy may miss an update if its loader cannot recognize your region (for example, SEA) or if a game update has moved the active mods folder. In that case, or if GitHub is unreachable in the game, use a matching download from the [release page](https://github.com/dkruben/Driftkings_SettingsLab/releases). Never change the client region or rename game folders to force an installation.
 
 ## Settings, profiles and updates
 
@@ -133,16 +139,17 @@ Anonymous usage statistics are **off by default**. When you turn them on, the mo
 
 In-game text is available in 18 languages: Chinese (Simplified and Traditional), Czech, German, English, Spanish, French, Hungarian, Italian, Japanese, Korean, Polish, Portuguese, Russian, Thai, Turkish, Ukrainian and Vietnamese. English is the fallback. The installer has its own language selection. Translation corrections are welcome on [Discord](https://discord.gg/k2Stjv5fS5).
 
-## Planned for 0.1.12
+## 0.1.12 Stable candidate
 
-**In development. No public download is available.**
+**In development. The latest published version is still 0.1.11.**
 
-- Separate the distribution regions from the client used for compilation and testing.
-- Accept matching EU, NA, ASIA (including SEA) and CN destinations in the Windows installer.
-- Check the client identity at startup and again before an update is applied. Reject unknown clients, RU/Lesta and Common Test on the production update channel.
-- Keep CN statistics requests disabled and preserve existing profiles.
+- One package now targets compatible EU, NA, ASIA and CN clients. The installer checks the game version and region and recognizes SEA as ASIA.
+- Startup checks distinguish the client region from the display language. Unknown clients, RU/Lesta and malformed region settings are rejected. Common Test remains separate.
+- The Windows update helper checks the destination again before replacing the mod. Existing settings and profiles are preserved.
+- Regional services use consistent account and server identifiers. CN player ratings stay disabled without falling back to another region.
+- Updated development dependencies for JavaScript tooling and added regression tests for region detection and update safety.
 
-The source review covers EU #1018, NA #1020, ASIA #1017 and CN #1019. The regional source trees do not include the packaged Gameface files or the original vehicle marker movie. Those resources still need to be checked on NA, ASIA and CN. No live gameplay tests are claimed for 0.1.12.
+For World of Tanks 2.4.2.2, we compared EU #1018, NA #1020, ASIA #1017 and CN #1019. All 25 selected interface files matched byte for byte across the four builds (13 Gameface resources, four shared JavaScript chunks and eight Flash movies). This comparison covers those files and builds only. It does not establish in-game behaviour or regional service availability. The development build uses EU #1018 inputs. Installer checks used simulated clients and an inert payload in Windows Sandbox. Live gameplay testing is pending.
 
 ## What's new in 0.1.11
 

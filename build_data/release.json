@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "0.1.11",
+  "version": "0.1.12",
   "channel": "stable",
   "version_source": "mod/res/scripts/client/driftkings/__init__.py",
   "repository": "dkruben/Driftkings_SettingsLab",
@@ -8,9 +8,10 @@
   "title": "driftkings",
   "author": "driftkings",
   "changelog": [
-    "Updated native Gameface, Scaleform and vehicle marker integration for World of Tanks EU 2.4.2.2 build 1018.",
-    "Added simultaneous client and server reticles with six custom styles while preserving the native server aim preference.",
-    "Updated the vehicle carousel, crew progression tooltips and BattleInfo integration for the EU client.",
-    "Fixed unsupported disabled-state selectors in the hangar settings launcher."
+    "One package now targets compatible EU, NA, ASIA and CN clients. The installer checks the game version and region and recognizes SEA as ASIA.",
+    "Startup checks distinguish the client region from the display language. Unknown clients, RU/Lesta and malformed region settings are rejected. Common Test remains separate.",
+    "The Windows update helper checks the destination again before replacing the mod. Existing settings and profiles are preserved.",
+    "Regional services use consistent account and server identifiers. CN player ratings stay disabled without falling back to another region.",
+    "Updated development dependencies for JavaScript tooling and added regression tests for region detection and update safety."
   ]
 }
