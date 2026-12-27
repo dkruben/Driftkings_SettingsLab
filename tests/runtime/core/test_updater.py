@@ -55,6 +55,13 @@ class MetadataTests(RuntimeTest):
         document['channel'] = 'stable'
         self.assertRaises(ValueError, Manifest, document)
 
+    def test_shared_release_stays_on_the_existing_signed_schema(self):
+        Manifest = self.load('core.updater.manifest').Manifest
+        document = dict(manifest('0.1.12'), gameVersion='2.4.2.2')
+        self.assertTrue(Manifest(document).compatible('v.2.4.2.2 #1018'))
+        for key in ('realm', 'runtime_realms', 'evidence_realms', 'supported_realms'):
+            self.assertRaises(ValueError, Manifest, dict(document, **{key: ['EU']}))
+
     def test_invalid_bounded_json_and_manifest_fields(self):
         api = self.load('core.updater.manifest')
         for raw in ('{"schema":1,"schema":2}', '{', b'\xff', None):

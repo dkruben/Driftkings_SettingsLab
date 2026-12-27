@@ -4,6 +4,7 @@ import copy
 import uuid
 
 from driftkings.logger import get_logger
+from driftkings.regions import canonical_realm
 
 LOG = get_logger('Driftkings.AccountManager')
 
@@ -26,7 +27,7 @@ class AccountService(object):
     def __init__(self, store, protect, unprotect, hosts, realm=''):
         self.store, self.protect, self.unprotect, self.hosts = store, protect, unprotect, hosts
         # EU, NA and ASIA clients share the preferences folder, and therefore this file.
-        self.realm = realm
+        self.realm = canonical_realm(realm)
 
     def find(self, account_id):
         for account in self.store.accounts:
@@ -49,7 +50,7 @@ class AccountService(object):
     def accountRealm(self, account, hosts=None):
         """Region of the account, or None when an older record cannot tell."""
         if account.get('realm'):
-            return account['realm']
+            return canonical_realm(account['realm'])
         server = account.get('server')
         if not server:
             return None

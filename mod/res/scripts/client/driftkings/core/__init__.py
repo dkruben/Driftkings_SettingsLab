@@ -251,7 +251,9 @@ class Core(object):
             try:
                 from helpers import getClientVersion
                 from realm import CURRENT_REALM
-                metadata.update(game=getClientVersion(), realm=CURRENT_REALM)
+
+                from driftkings.regions import canonical_realm
+                metadata.update(game=getClientVersion(), realm=canonical_realm(CURRENT_REALM))
             except Exception:
                 LOG.warning('Client startup metadata unavailable', exc_info=True)
         messages = []

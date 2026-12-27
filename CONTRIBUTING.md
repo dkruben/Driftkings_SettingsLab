@@ -1,12 +1,12 @@
 # Contributing to Driftkings SettingsLab
 
-Thank you for helping. This guide covers the rules for code and resources. The architecture, build, validation and release processes are in [docs/AI_CONTEXT.md](docs/AI_CONTEXT.md), which is also the reference for AI assistants.
+Thank you for helping. This guide covers the rules for code and resources. The architecture, build, validation and release processes are in [docs/AI_CONTEXT.md](docs/AI_CONTEXT.md).
 
 ## Branches
 
-- `develop` receives features, improvements and CT development. Open pull requests into `develop`.
-- `main` holds stable releases and their hotfixes. Do not open feature pull requests against it.
-- Keep changes focused: one concern per pull request.
+- Target `develop` for every change, including hotfixes, security fixes, dependencies, tests, documentation and release preparation. Validate locally and check CI.
+- Reserve `main` for approved stable releases and their official documentation. Integration goes through a pull request from `develop`.
+- Keep each pull request focused on one concern.
 
 ## Code rules
 

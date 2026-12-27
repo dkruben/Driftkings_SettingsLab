@@ -1244,8 +1244,8 @@ def _regions(facts, game, report):
             pieces.append('[automated build, bound to package %s] candidate built for %s from %s #%s sources '
                           '(signed build report)' % (facts['wotmodSha256'], report.get('target'), region,
                                                     source.get('build')))
-        elif report and region in (report.get('runtime_realms') or ()):
-            pieces.append('[automated build] %s listed as a runtime realm by the signed build report' % region)
+        elif report and region in (report.get('evidence_realms', report.get('runtime_realms')) or ()):
+            pieces.append('[automated build] %s listed in the signed input evidence (no gameplay claim)' % region)
         for name, _ in targets:
             relative = '%s/%s-%s-inputs.md' % (validation_record.RECORD_FOLDER, game, name)
             blob = _blob(facts['commit'], relative)

@@ -31,7 +31,7 @@ class DestinationContractTests(unittest.TestCase):
         self.assertIn('function ExplicitDestination', self.code)
         self.assertIn("ExpandConstant('{param:DIR|}')", self.code)
         self.assertIn('DestinationError(ExplicitDestination)', self.initialize)
-        self.assertIn('MsgBox(Error, mbCriticalError, MB_OK)', self.initialize)
+        self.assertIn('SuppressibleMsgBox(Error, mbCriticalError, MB_OK, IDOK)', self.initialize)
         self.assertIn('Result := False', self.initialize)
 
     def test_an_invalid_explicit_destination_aborts_before_the_wizard(self):

@@ -248,18 +248,18 @@ class EUInputs(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Incomplete production resource pins'):
             self.select()
 
-    def test_development_marker_is_generated_only_for_restricted_targets(self):
+    def test_development_marker_is_generated_for_every_dev_build(self):
         from build_tools import publication_state
         release = data.read_json(ROOT / 'build_data/release.json')
         key = 'res/scripts/client/driftkings/__init__.pyc'
         for name in ('eu1011', 'eu1018', 'eu1011'):
             restricted = compiler.development_package(data.target_spec(self.config, name), 'dev')
             result = compiler.python_overrides(ROOT, self.config, release, release['version'], [], restricted)
-            self.assertEqual('DEVELOPMENT_ONLY = True' in result[key], name == 'eu1018')
+            self.assertIn('DEVELOPMENT_ONLY = True', result[key])
             self.assertIn(repr(release['version']), result[key])
             report = dict(mode='release', status='success', profile='production', realm='EU',
                           development_only=restricted)
-            self.assertEqual(publication_state.eligible_for_signing(report), name == 'eu1011')
+            self.assertFalse(publication_state.eligible_for_signing(report))
 
     def test_independent_release_requires_current_evidence_and_restores_production_updater(self):
         from build_tools.promote_release import require_target_identity
@@ -276,9 +276,21 @@ class EUInputs(unittest.TestCase):
         pins = compiler.resource_pins(dict(generators=self.select()), '1018')
         report = dict(source_client=self.identity, realm='EU', target='eu1018', mode='release',
                       gameVersion='2.4.2.2', overrides='2683553', reference_snapshot='2.4.2.5556',
-                      runtime_realms=['EU'], development_only=False, resource_pins=pins)
+                      runtime_realms=['ASIA', 'CN', 'EU', 'NA'], evidence_realms=['EU'],
+                      version='0.1.12', development_only=False, resource_pins=pins)
         require_target_identity(report, 'eu1018')
-        self.assertEqual(data.production_realms(ROOT, self.config, report, '2.4.2.2'), ['EU'])
+        self.assertEqual(data.production_realms(ROOT, self.config, report, '2.4.2.2'), report['runtime_realms'])
+        historical = dict(report, version='0.1.11', runtime_realms=['EU'])
+        del historical['evidence_realms']
+        self.assertEqual(data.production_realms(ROOT, self.config, historical), ['EU'])
+        with self.assertRaises(ValueError):
+            data.production_realms(ROOT, self.config, dict(historical, version='0.1.12'))
+        for change in (dict(evidence_realms=['EU', 'NA']), dict(runtime_realms=['EU']),
+                       dict(runtime_realms=report['runtime_realms'] + ['CT'])):
+            with self.assertRaises(ValueError):
+                require_target_identity(dict(report, **change), 'eu1018')
+        with self.assertRaises(ValueError):
+            data.distribution_realms(self.config, dict(self.profile, incompatible_resources={'CN': ['battle_flash']}))
         for field in ('mode', 'development_only', 'target', 'reference_snapshot', 'overrides',
                       'gameVersion', 'resource_pins'):
             incomplete = dict(report)

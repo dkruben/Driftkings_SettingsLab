@@ -158,17 +158,6 @@ begin
   if (Item < List.Items.Count) and (Item <> PreviewIndex) then ShowPreview(Item);
 end;
 
-function XmlValue(const Data, Name: String): String;
-var
-  Start, Finish: Integer;
-begin
-  Result := '';
-  Start := Pos('<' + Name + '>', Data);
-  Finish := Pos('</' + Name + '>', Data);
-  if (Start > 0) and (Finish > Start) then
-    Result := Trim(Copy(Data, Start + Length(Name) + 2, Finish - Start - Length(Name) - 2));
-end;
-
 // Discovery is deliberately bounded: registry plus immediate game folders.
 function GameRoot(Path: String): String;
 var
@@ -192,22 +181,50 @@ end;
 
 function ReadClient(const Folder: String; var Version, Realm: String): Boolean;
 var
-  Data: AnsiString;
-  Hash: Integer;
+  Doc, Nodes, Node: Variant;
+  Hash, I: Integer;
+  Build: String;
 begin
+  Result := False;
   Version := '';
   Realm := '';
-  Result := LoadStringFromFile(Folder + '\version.xml', Data);
-  if not Result then Exit;
-  Version := XmlValue(String(Data), 'version');
-  if Copy(Version, 1, 2) = 'v.' then Delete(Version, 1, 2);
-  Hash := Pos(' #', Version);
-  if Hash > 0 then Version := Copy(Version, 1, Hash - 1);
-  Version := Trim(Version);
-  Realm := Uppercase(XmlValue(String(Data), 'realm'));
-  // SEA is the former name of the ASIA realm.
+  try
+    Doc := CreateOleObject('Msxml2.DOMDocument.6.0');
+    Doc.async := False;
+    Doc.resolveExternals := False;
+    Doc.setProperty('ProhibitDTD', True);
+    Doc.setProperty('MaxXMLSize', 1);
+    if not Doc.load(AddBackslash(Folder) + 'version.xml') then Exit;
+    // Flattening child elements could turn malformed markup into a supported identity.
+    if Doc.selectNodes('/version.xml/version/* | /version.xml/meta/realm/*').length <> 0 then Exit;
+    Nodes := Doc.selectNodes('/version.xml/version');
+    if Nodes.length <> 1 then Exit;
+    Node := Doc.selectSingleNode('/version.xml/version');
+    Version := Node.text;
+    Version := Trim(Version);
+    Nodes := Doc.selectNodes('/version.xml/meta/realm');
+    if Nodes.length <> 1 then Exit;
+    Node := Doc.selectSingleNode('/version.xml/meta/realm');
+    Realm := Node.text;
+    Realm := Trim(Realm);
+    for I := 1 to Length(Realm) do
+      if Ord(Realm[I]) > 127 then Exit;
+    Realm := Uppercase(Realm);
+  except
+    Exit;
+  end;
+  if (Realm = '') or (Pos('|', Realm) <> 0) then Exit;
   if Realm = 'SEA' then Realm := 'ASIA';
-  Result := (Version <> '') and (Realm <> '');
+  if Copy(Version, 1, 2) <> 'v.' then Exit;
+  Delete(Version, 1, 2);
+  Hash := Pos(' #', Version);
+  if Hash <= 1 then Exit;
+  Build := Copy(Version, Hash + 2, Length(Version));
+  if Build = '' then Exit;
+  for I := 1 to Length(Build) do
+    if (Build[I] < '0') or (Build[I] > '9') then Exit;
+  Version := Copy(Version, 1, Hash - 1);
+  Result := True;
 end;
 
 // An explicit /DIR is the destination for the whole run; discovery and substitution never replace it.
@@ -226,13 +243,19 @@ begin
   Normalized := RemoveBackslashUnlessRoot(ExpandFileName(RemoveQuotes(Trim(Path))));
   Root := GameRoot(Normalized);
   if (Normalized = '') or (Root = '') or (CompareText(Root, Normalized) <> 0) then Exit;
-  if not ReadClient(Root, Version, Realm) then Exit;
-  if (Version <> '{#GameVersion}') or
-     (Pos('|' + Realm + '|', '{#SupportedRealms}') = 0) then begin
-    Result := Result + #13#10 + Format(CustomMessage('DetectedClient'), [Realm, Version, Root]);
+  if not ReadClient(Root, Version, Realm) then begin
+    Result := CustomMessage('MissingIdentity') + #13#10 + Result;
     Exit;
   end;
-  Result := '';
+  if Pos('|' + Realm + '|', '{#SupportedRealms}') = 0 then
+    Result := CustomMessage('WrongRegion') + #13#10 + Result
+  else if Version <> '{#GameVersion}' then
+    Result := CustomMessage('WrongVersion') + #13#10 + Result
+  else
+    Result := '';
+  if Result <> '' then begin
+    Result := Result + #13#10 + Format(CustomMessage('DetectedClient'), [Realm, Version, Root]);
+  end;
 end;
 
 function ClientError: String;
@@ -249,7 +272,8 @@ begin
   if ExplicitDestination = '' then Exit;
   Error := DestinationError(ExplicitDestination);
   if Error <> '' then begin
-    MsgBox(Error, mbCriticalError, MB_OK);
+    Log(Error);
+    SuppressibleMsgBox(Error, mbCriticalError, MB_OK, IDOK);
     Result := False;
   end;
 end;
@@ -296,7 +320,7 @@ begin
   if Trim(Candidate) = '' then Exit;
   Root := GameRoot(Candidate);
   if (Root = '') or not ReadClient(Root, Version, Realm) then Exit;
-  if Pos('|' + Realm + '|', '{#SupportedRealms}') = 0 then Exit;
+  if (Version <> '{#GameVersion}') or (Pos('|' + Realm + '|', '{#SupportedRealms}') = 0) then Exit;
   for I := 0 to Installations.Count - 1 do
     if CompareText(Installations[I], Root) = 0 then Exit;
   Installations.Add(Root);

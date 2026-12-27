@@ -254,6 +254,11 @@ class LocalRunner(object):
                 raise K2Error('Disposable environment already exists: %s' % root)
             (game / 'mods' / version).mkdir(parents=True)
             (game / 'win64').mkdir(parents=True)
+            # Simulated metadata for the helper's final destination check. No regional test claim.
+            from build_tools.validate_build_data import PRODUCTION_REGIONS
+            (game / 'version.xml').write_text(
+                '<version.xml><version>v.%s #1</version><meta><realm>%s</realm></meta></version.xml>'
+                % (version, PRODUCTION_REGIONS[0]), encoding='ascii')
             shutil.copy(request['previousWotmod'], str(target))
             shutil.copy(str(self.stand_in), str(game / 'win64' / GAME_PROCESS))
             before = {}
